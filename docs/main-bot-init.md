@@ -1,327 +1,438 @@
-# INIT: "Main Polite Helper" – a tiny S&F bot for ONE main character
+# INIT: "Main Night-Shift Helper" – an S&F bot for ONE main character (the user's real, hand-played account)
 
 > Handover document for a NEW project, written 2026-11-27 from the experience of the StFuGAME project (12 bot characters,
-> ~7 weeks of live runs). Move this file into the new repository (e.g. as `docs/init.md`, and condense the "Rules" part
-> into its `CLAUDE.md`). Nothing here is implemented yet. Everything marked ✅ was verified live in StFuGAME, ⏳ is
-> unverified / a guess, ❓ is a question for the user that must be answered (and recorded) before building that part.
+> ~7 weeks of live runs), revised the same day after the user's answers (v2). Move this file into the new repository
+> (e.g. as `docs/init.md`) and condense §2 into its `CLAUDE.md`. Nothing here is implemented yet.
+> ✅ = verified live in StFuGAME, ⏳ = unverified / a guess, ❓ = question for the user: ask, then record the answer in
+> `docs/precedents.md` before building that part.
 > The user does not know Rust (knows C#, comparisons welcome). Communicate with the user in Czech; code, docs, commit
 > messages in English.
 
 ---------------------------------------------------------------------------------------------------------------------
 
-## 1. What the user wants (verbatim intent)
+## 1. Vision and scope (user, 2026-11-27)
 
-The user plays his MAIN character by hand and wants only a small helper beside him. NOT a full bot. By hand (the helper
-must NEVER touch these): shopping, expeditions (Tavern), Dungeons, buying attributes with gold, Fortress/Underworld
-upgrades, pet attacks.
+**Ritual the user wants:** once a day (around the midnight reset, he plays roughly 00:00–02:00, not a fixed rule) he logs
+in by hand and does the "thinking" parts: **expeditions, the shop, pet fights** (plus equipment, attribute buying, Fortress/
+Underworld upgrades, hand-picked pet attacks). Then he switches the bot ON and does not have to look at the game for the rest of
+the day. If it gets too complicated, "switching the bot off and on once a day" is fine – no need to over-engineer.
 
-The helper does exactly four things:
+**The bot automates everything that would otherwise need checking several times a day**, with the hard limits:
+- NEVER spends mushrooms.
+- NEVER spends gold, with exactly one exception class decided so far: it may SELL gems (income, not spending). Anything
+  else that costs gold (e.g. a gem-mine search, 150 g) needs an explicit ❓ decision – see §6.
+- Never touches what the user does by hand (list above) and never takes anything away from the user's daily routine
+  (it must not use up things he wants to do himself, e.g. daily expedition Thirst for Adventure, shop passes).
 
-1. **Collect the Fortress Academy XP** – not every 10 minutes; only when the stock is about half full (or about to fill
-   up), so nothing is wasted. (Details §6.)
-2. **Fill the Scrapbook as efficiently as possible** (the Library of Meticulousness gives an XP + attribute bonus).
-   The old bot's scrapbook hunting was weak – on the user's own main, hand-played attacks moved the percentage far
-   faster than the bot did on any of the 12 characters. The new one must search MANY more players in the Hall of Fame
-   and attack the ones that wear the most items we do not have yet. (Details §7 – the most important part.)
-3. **Sign up for guild fights automatically** (attack, defense, raid). (Details §8.)
-4. **Stop everything the moment the user logs into the game himself**, so the bot never kicks him out of his session.
-   (Details §5 – the hardest, most important constraint. Design it FIRST.)
+**The jobs** (details §6–§9, the catalog is also where the bot's ideas for more minmax live):
+1. Fortress Academy XP collection (≥ 50 % of capacity) – §6.1
+2. Scrapbook hunting, much more effective than the old bot – §7 (the most important piece)
+3. Guild fights sign-up (attack, defense, raid) + the free once-a-day guild battles – §6.3
+4. Gem Mine: collect, socket/sell, (start a search only if the user allows the gold) – §6.4
+5. Underworld: collect gold and souls – §6.5
+6. Arena Manager (idle game): upgrades by the user's breakpoint list, prestige rule – §6.6
+7. Dungeons / Twister / Tower / Portals: the hourly fight, never for mushrooms – §6.7
+8. Fortress: soldier recruiting, attacks with 1 soldier, counter-attacks – §6.8
+9. Small free dailies (calendar login bonus, free Wheel spin) and an "alerts" channel for things only the user can solve – §6.9
+10. **Yield to the user the instant he logs in himself** (no kicking) – §5. Designed FIRST.
 
-Non-goals: no Tavern, no shops, no Dungeons, no Arena XP wins unless the user later asks, no inventory handling, no
-gold spending of any kind, no pets, no Underworld.
+**NOT done** (user): Arena XP wins ("focus the scrapbook"; the one exception: if the day's 10 Arena XP wins are still
+missing late in the evening, it may finish them – scrapbook-aware, §7.6), Tavern/expeditions, shopping, attribute/gold
+spending, pets' fights, Underworld/Fortress building decisions, guild joining/leaving/skills.
 
 ---------------------------------------------------------------------------------------------------------------------
 
 ## 2. Hard rules (copy into the new CLAUDE.md)
 
-- **NEVER spend mushrooms.** Not even "by accident through a default parameter". Everything goes through ONE chokepoint
-  (`safe::send`, §4) with a command WHITELIST and a mushroom WATCHDOG (a decrease of the mushroom count → stop the app and
-  show a dialog). Add a command to the whitelist only after verifying it costs no mushrooms. Never allow anything
-  with `Mushroom` in its name, `BuyBeer`, `TimeSkip::Mushroom`, `GambleMushrooms`, `use_mushroom: true`.
-- **Never read `.env`.** Credentials only from `.env` (`SF_USER`, `SF_PASS`, `SF_CHARACTER`, optional `SF_SERVER`), never log
-  them, never commit them. `.env` is in `.gitignore` from the very first commit.
-- **Fight only OFF cooldown.** The server ignores `use_mushroom: false`: a fight on cooldown silently costs a mushroom
-  (✅ learned the hard way). Guard: after our own fight, the next one only with a NEW cooldown time received from the
-  server that lies later than our fight (see `safe::cooldown_free` in StFuGAME).
-- **Human-like pacing**: random 2.5–7 s pause before every command, never spam. A hard 60 s timeout on every HTTP request
-  (sf-api's client has none, a hung request froze a character for 30 min once ✅).
+- **NEVER spend mushrooms.** Everything goes through ONE chokepoint (`safe::send`, §10) with a command WHITELIST and a
+  mushroom WATCHDOG (a decrease of the mushroom count → stop the app + dialog; allowance is 0 forever, no exceptions
+  mechanism needed). Add a command to the whitelist only after verifying it costs no mushrooms. Never allow anything
+  with `Mushroom` in its name, `BuyBeer`, `TimeSkip::Mushroom`, `GambleMushrooms`, `use_mushroom: true`, hourglass skips.
+- **Gold watchdog (new, stricter than StFuGAME):** a drop of gold after a command is only allowed for commands explicitly
+  marked "may cost gold" (initially none). Selling a gem raises gold; the sell command is accepted only if the item at
+  that backpack position IS a gem (check the item type in the current state before sending). Never sell anything else.
+- **Never read `.env`.** Credentials only from `.env` (`SF_USER`, `SF_PASS`, `SF_CHARACTER`, optional `SF_SERVER`), never
+  logged, never committed; `.env` in `.gitignore` from the first commit.
+- **Fight only OFF cooldown.** The server ignores `use_mushroom: false`: a fight on cooldown silently costs a mushroom (✅
+  learned the hard way). After our own fight the next one only with a NEW cooldown time from the server later than our
+  fight (`safe::cooldown_free` in StFuGAME; dungeon timer refreshes only with `UpdateDungeons`, not `Update`).
+- **Human-like pacing**: random 2.5–7 s pause before every command, never spam. Hard 60 s timeout on every request (sf-api's
+  client has none; a hung request froze a character for 30 min ✅).
 - **Yield to the user** (§5) beats every other rule except the mushroom rule.
-- Add each feature separately, let the user test it (use a second account for tests; the user has test characters).
-- After every change: commit (English message) + push. Keep docs current (`docs/status.md` handover, per-feature docs
-  with a "Verification status" table). The user may `/clear` at any moment.
-- Whenever unsure about a decision: ask the user, write the answer to `docs/precedents.md`, follow it later.
+- Add each feature separately, the user tests it (second account / test character first). Dry-run mode (log what it WOULD do)
+  for every new feature before it may send anything.
+- After every change: commit (English) + push; keep docs current (`docs/status.md` handover, one doc per feature with a
+  "Verification status" table). The user may `/clear` at any moment.
+- Unsure about a decision → ask the user, write the answer to `docs/precedents.md`, follow it later.
 
 ---------------------------------------------------------------------------------------------------------------------
 
 ## 3. Technology (what worked)
 
-- Rust, crate **`sf-api` (0.4.4 in StFuGAME; check crates.io for a newer one first)**, `tokio`, `dotenvy`, `serde_json`, `chrono`.
-  Reference implementation of API usage: github.com/tjira/rsfb (do not copy, only look).
-- Windows 11 desktop. Small tray icon (`tray-icon` crate) with: Pause/Resume, "I'm playing for 2 h", Open log, Exit.
-  A window is optional – the old project has a tao+wry window; for ONE character a tray menu + log file is enough.
-  Release build has no console (`#![windows_subsystem = "windows"]`), single-instance guard (named mutex).
-- Do not run `cargo run` while the tray build runs (single instance); a release build needs the app exited (locked exe).
-- After work, `cargo clean --profile dev` (user preference, saves disk); never touch `target/release` of a running app.
-- Per-feature state that must survive restarts goes to small JSON files in a local, gitignored `data/` folder.
+- Rust, crate **`sf-api` (0.4.4 in StFuGAME; check crates.io for a newer one first)**, `tokio`, `dotenvy`, `serde_json`,
+  `chrono`. Reference of API usage: github.com/tjira/rsfb (do not copy, only look).
+- Windows 11 desktop. Tray icon (`tray-icon`): **ON / OFF** (the main switch), "I'm playing (2 h)", Dry-run on/off, Open log,
+  Exit. A window is optional; the old project has a tao+wry window, for one character tray + log + a small status text file is
+  enough (a status/"what did the bot do today" page can come later). Release build has no console
+  (`#![windows_subsystem = "windows"]`), single-instance guard (named mutex).
+- No `cargo run` while the tray build runs (single instance); a release build needs the app exited (locked exe). After work
+  `cargo clean --profile dev`; never touch the `target/release` of a running app.
+- State that must survive restarts → small JSON files in a local gitignored `data/`. Logs in `logs/` (a capped
+  `progress.log` + uncapped journals per feature: `hunts.log`, `idle.log`, `gems.log`, `fortress.log`, `session.log`).
 - Suggested layout:
 
 | File | Role |
 |---|---|
 | `main.rs` | start, single instance, tokio runtime, tray, the scheduler loop |
-| `safe.rs` | the ONLY path to the server: whitelist, cooldown guard, mushroom watchdog, pacing, timeout |
-| `session.rs` | copy of sf-api `SimpleSession` plus `send_raw` (raw response keys that sf-api ignores) and a request timeout |
-| `presence.rs` | "is the user playing?" detection + backoff (§5) |
-| `scheduler.rs` | decides WHEN a visit (login) is worth it (§5.3) |
-| `academy.rs` | Fortress XP collection (§6) |
-| `guild_battles.rs` | guild fight sign-up (§8) |
-| `scrapbook.rs` | bitmask decoding, missing-item maths (port from StFuGAME, §7.1) |
-| `crawler.rs` + `cache.rs` | Hall of Fame crawling, player cache on disk (§7.3) |
-| `hunter.rs` | picks a target from the cache, re-checks, fights, measures the gain (§7.4) |
-| `report.rs` | `report!` macro = println + timestamped line in `logs/progress.log` (keep last ~100) + an uncapped journal |
+| `safe.rs` | the ONLY path to the server: whitelist, cooldown guard, mushroom + gold watchdog, pacing, timeout |
+| `session.rs` | copy of sf-api `SimpleSession` + `send_raw` (raw keys that sf-api ignores) + request timeout |
+| `presence.rs` | "is the user playing?" detection, ejection backoff, quiet hours (§5) |
+| `schedule.rs` | next-due-time logic over all jobs (StFuGAME has `schedule::next`) |
+| `academy.rs` / `fortress.rs` | XP collection, soldiers, attacks, counter-attacks (§6.1, §6.8) |
+| `guild_battles.rs` | sign-up + once-a-day guild battles (§6.3) |
+| `gems.rs` | Gem Mine + selling (§6.4) |
+| `underworld.rs` | collecting gold/souls (§6.5) |
+| `idle.rs` | Arena Manager (§6.6) |
+| `dungeons.rs` | hourly fight incl. Twister/Tower/Portals (§6.7) |
+| `scrapbook.rs`, `crawler.rs`, `cache.rs`, `hunter.rs` | the scrapbook system (§7) |
+| `alerts.rs` | things only the user can fix → log + toast (§6.9) |
+| `report.rs` | `report!` macro = println + timestamped line in `logs/progress.log` (keep last ~100) + journals |
 
 ---------------------------------------------------------------------------------------------------------------------
 
-## 4. Pitfalls of sf-api and the server (all ✅ from live runs)
+## 4. Pitfalls of sf-api and the server (✅ from live runs)
 
-- **Stale state:** sf-api updates parts of the state only when the server sends them. After a game command send
-  `Update` and decide only on the fresh state.
-- **Session / login:** the character is logged in via the S&F account (SSO). The server invalidates a session after
-  roughly 7–10 min in our multi-character setup (⏳ not known whether that also happens with ONE character – measure it,
-  §5.1) and whenever the same character logs in somewhere else (browser/client). Error text `sessionid invalid`. sf-api
-  has `SimpleSession` for the S&F-account login; character-name login is also possible (⏳ not tried by us).
-- **The login itself can kick the user** if he is playing the same character (docs/controls.md: "otherwise you fight over
-  the session"). So every bot login is potentially an intrusion → see §5.
-- **Fights have no duration**: the server resolves them instantly, the response carries `gs.last_fight`.
-- **Server values beat the FAQ**; a "mirror image" in Dungeons is a level-0 warrior in sf-api (irrelevant here).
-- Fights from the Hall of Fame (`Command::Fight { name, use_mushroom: false }` by player NAME) share the Arena
-  cooldown (≈10 min) but do NOT count toward the 10 daily Arena XP wins (✅ user). Hunts fight in the same cooldown as the
-  Arena, so anything else that fights competes with them.
-- `Command::HallOfFamePage { page }` returns a page of ~51 players (name, rank, level, honor, class, guild);
-  rank → page: `page = (rank - 26) / 51`. `gs.hall_of_fames.players_total` = size of the whole Hall of Fame (needs one page
-  request first when it is 0). Players are ordered by honor/rank, NOT by power.
-- `Command::ViewPlayer { ident: name }` → `gs.lookup.lookup_name(name)` gives the full `OtherPlayer`: level, class,
-  attributes, rank, honor, **`equipment`** (worn items). One request per player: this is the expensive call (rate budget!).
-- `Command::ViewScrapbook` (read-only) → `gs.character.scrapbook` (a `ScrapBook { items: HashSet<EquipmentIdent>, monster }`).
-- Items have `equipment_ident()` = `EquipmentIdent { class, typ, model_id, color }`; the scrapbook is keyed by it.
+- **Stale state:** sf-api updates parts of the state only when the server sends them → after a game command send `Update`
+  and decide on the fresh state; the Dungeons timer is only refreshed by `UpdateDungeons`.
+- **Login / session:** logging in via the S&F account (SSO), the user logs into the browser through his Steam account – the
+  same S&F account/character (❓ verify it is the same account login path as the bot's; the bot needs an S&F account
+  login+password, the Steam-linked account may need a password set). One character = one live session; the last login
+  wins and the other gets `sessionid invalid`. In StFuGAME sessions died after ~7–10 min in the multi-character setup
+  (⏳ unknown for one character – measure, §5.1).
+- **A bot login kicks the user** if he is playing that character (docs/controls.md). See §5.
+- Fights have no duration: the response carries the result (`gs.last_fight`). The only wait is our pacing.
+- **Server values beat the FAQ.** Unknown/unmapped server data must never stop the bot: log and continue.
+- Hall of Fame fights (`Command::Fight { name, use_mushroom: false }`) share the Arena cooldown (≈10 min) but do NOT count
+  toward the 10 daily Arena XP wins ✅.
+- `Command::HallOfFamePage { page }`: ~51 players per page (name, rank, level, honor, class, guild); `page = (rank - 26) / 51`;
+  `gs.hall_of_fames.players_total` is the whole size (0 until a page was requested). Ordered by honor, NOT by power.
+- `Command::ViewPlayer { ident: name }` → `gs.lookup.lookup_name(name)` = `OtherPlayer` (level, class, attributes, rank,
+  honor, **`equipment`**). One request per player = the expensive call.
+- `Command::ViewScrapbook` (read-only) → `gs.character.scrapbook` (`ScrapBook { items: HashSet<EquipmentIdent>, monster }`);
+  `item.equipment_ident()` = `EquipmentIdent { class, typ, model_id, color }`.
+- Free backpack slots matter: collecting a gem, dungeon/Tower loot, fortress loot all need a free slot; "not with a full
+  inventory" is a rule for Dungeons (✅). The bot does NOT manage the user's inventory → §6.9 alerts.
 
 ---------------------------------------------------------------------------------------------------------------------
 
-## 5. "Never kick the user" – the core design problem
+## 5. "Never kick the user" – design FIRST
 
 ### 5.1 Facts and unknowns
-- ✅ One character = one live session. Whoever logs in last wins; the other gets `sessionid invalid`.
-- ✅ Bot → user direction: if the bot logs in while the user is playing, the user is thrown out. That is exactly what
-  the user does not want. So **a bot login is an intrusion unless we know the user is not playing**.
-- ✅ User → bot direction is harmless: the bot just receives `sessionid invalid` and can stop.
-- ⏳ Cannot be known from the server side whether the user is online without logging in. (No presence API found.)
-- ❓ Where does the user play: PC browser (which one?), Steam client, a phone, an emulator? Phone play cannot be seen
-  from the PC at all. ANSWER THIS FIRST; the whole presence design depends on it.
-- ⏳ **Phase-0 experiments (do these before building anything else, log results in `docs/session.md`):**
-  1. Log in the main and send a harmless `Update` every 60 s: does the session die on its own, and when?
-  2. Same, then log in from the browser by hand: confirm the bot gets `sessionid invalid` and the browser is NOT kicked
-     the next time the bot only reads.
-  3. With the user in the browser, let the bot log in: confirm the browser is kicked (and how: popup? logout?).
-  4. Is a plain character-credential login (not SSO) different? (Probably the same session slot.)
+- ✅ Whoever logs in last wins. Bot → user: a bot login kicks the user out of the browser. User → bot: harmless, the bot
+  just gets `sessionid invalid` (or a natural expiry looks identical).
+- ⏳ No presence API on the server side.
+- The user plays in a **browser** via a Steam-linked login (answer 2026-11-27), mostly ~00:00–02:00 (not fixed), and starts the
+  ritual himself. Phone play unlikely (❓ confirm; it would be invisible to the PC).
+- ⏳ **Phase-0 experiments** (log results in `docs/session.md`): (1) bot logged in, idle `Update` every 60 s: does the session
+  die on its own and when? (2) user logs into the browser: bot gets `sessionid invalid`? does the browser stay logged in
+  when the bot only reads afterwards? (3) bot logs in while the browser is open: how exactly is the browser kicked? (4) does a
+  character-name login (not SSO) behave differently?
 
-### 5.2 Layers of protection (use ALL; any single layer saying "user may be here" blocks the login)
-1. **Visit model instead of a permanent session.** The bot is NOT logged in all day. A "visit" = login → do what is due
-   (collect XP, sign up, 1–N scrapbook fights) → stop sending and drop the session (do not keep it alive). A permanent
-   session would make the user's own login kick the bot constantly and make the bot's reconnects kick the user.
-   Visits are rare: the scheduler (§5.3) logs in only when something is actually due.
-2. **Client/process detection (Windows, `windows`/`sysinfo` crates):** before a login check (a) running processes of the
-   game client the user uses (Steam `sfgame`, the emulator, …) and (b) top-level window titles / the active browser tab
-   title containing "Shakes & Fidget" / "SFGame" (browser tab titles are in the window title, e.g. via `EnumWindows` +
-   `GetWindowTextW`). If found → no login. ❓ confirm the actual titles with the user.
-3. **Recent-input guard (`GetLastInputInfo`):** if the user touched mouse/keyboard in the last N min (default 5) AND a
-   game window/tab exists → no login. If there is no game window at all, being active on the PC says nothing → allow.
-4. **Manual override:** tray item "I'm playing" = no logins for 2 h (auto-expiring, so he cannot forget it), plus a plain
-   Pause/Resume. A hotkey is a nice-to-have. This is also the only protection against phone play.
-5. **Quiet hours** in a config file (e.g. no visits 18:00–23:00 on weekdays – ❓ ask the user for his playing hours).
-6. **Mid-visit abort:** every response is checked; `sessionid invalid` / any session error during a visit = the user came
-   in → abort the visit IMMEDIATELY, do NOT relog, set `user_present_until = now + backoff`.
-7. **Backoff after any ejection:** 30 min, then 1 h, 2 h, 4 h (reset after a quiet day). The first login after the
-   backoff additionally requires layers 2–5 to be clear.
-8. Optional ⏳: a heartbeat-free "polite" check right before login – `Update` is itself a request on the session, so
-   the check IS the login. There is no polite pre-check; that is why layers 2–5 matter.
+### 5.2 Primary mechanism: explicit state machine + safety net
+The user's ritual makes this simple: **the bot is OFF by default after a start; the user switches it ON when his session
+is done** (tray ON/OFF; a global hotkey is a nice-to-have).
+States: `OFF` (never logs in) → `ON` (works) → `EJECTED` (got `sessionid invalid` that looks like a user login) → stays
+off **until the user presses ON again, or** an auto-resume after a long timeout (default 3 h, only if presence checks are
+clear).
+Quiet window (config, default 00:00–02:30): the bot does not log in at all, even when ON, unless the user explicitly
+overrides ("I'm done" button). The user's play time is "not fixed", so the window is only a default; the hard protections are below.
 
-### 5.3 The scheduler: when is a visit worth it?
-Never poll on a fixed timer. Compute the next moment something is due and wake exactly then (StFuGAME has this idea in
-`schedule::next`); everything below must be known from the LAST visit's state, stored on disk, so no login is needed to
-decide whether a login is needed:
-- **Academy XP:** store `per_hour`, `limit`, `last_collectable` and its timestamp (§6) → due at ~50 % of limit (and
-  never later than ~45 min before full). The XP stock fills over many hours, so this means a handful of visits a day.
-- **Guild battles:** due shortly before the next known battle time (stored from the last visit), plus one routine visit
-  per ~2–3 h to see newly announced battles (❓ battle schedule and how far ahead the leader announces: see §8).
-- **Scrapbook hunt:** due when the Arena cooldown is over and the hunter has a good cached target (§7). This is the
-  most frequent reason to log in – batch it: one visit = several fights back to back only if the user said it is OK
-  (each fight waits ~10 min of cooldown, so a visit with one fight is the realistic unit; or stay logged in for the
-  cooldown period while the presence checks keep passing every minute – ❓ ask which the user prefers).
-  Cap the hunts per day (config) so the user keeps control.
+Safety net layers (ANY "user may be here" blocks a login or aborts a visit):
+1. **Network detection ⏳ (best idea for a browser player):** resolve the game server host(s); list the TCP connections of
+   OTHER processes (`GetExtendedTcpTable` / `sysinfo` + netstat) to those IPs. Browser keep-alive connections to the server
+   mean "a tab is open"; the bot's own connections (its PID) are ignored. Needs checking how long an idle tab keeps a
+   connection – may show "tab open" not "playing". Treat "tab open and the user active (layer 2)" as present.
+2. **Recent input (`GetLastInputInfo`)**: input in the last 5 min AND layer 1 or 3 true → present.
+3. **Window titles (`EnumWindows` + `GetWindowTextW`)** containing "Shakes & Fidget"/"SFGame" (only the ACTIVE tab title is
+   visible; ❓ find the real title with the user).
+4. **Manual "I'm playing" (2 h, auto-expiring)** – also the only cover against forgotten cases.
+5. **Mid-session ejection heuristic:** `sessionid invalid` during work is ambiguous (natural expiry vs user). Wait ~2 min, check
+   layers 1–3, relogin ONCE; if the new session dies again within 5 min → it is the user → `EJECTED`, no further attempts.
+   (StFuGAME: max 3 losses in a row; a session lasting 5 min resets the counter.)
+6. **Backoff** after any ejection: auto-resume only after 3 h (config), never repeating more than N times a day.
+7. **Dry-run mode** for the detection itself: for the first days log "would log in now / blocked because X" without ever
+   logging in, so the user can judge false positives/negatives.
+
+### 5.3 Session style
+Because the bot now does many things (hourly Dungeons, 10-min hunts, Arena Manager every ~20 min, Fortress timers), a
+permanent session while ON is the natural fit: one login, keep it alive with the real work (and a cheap `Update` every
+few minutes when idle if the session needs it – see Phase-0 experiment 1). If experiments show that idle sessions die
+quickly, switch to short visits scheduled by the next-due time (the scheduler in `schedule.rs` supports both).
+Visits/relogins always pass the safety net first.
 
 ---------------------------------------------------------------------------------------------------------------------
 
-## 6. Fortress Academy XP collection
+## 6. Job catalog (what to automate, with the StFuGAME experience)
 
-✅ How StFuGAME does it (`src/fortress.rs`): `gs.fortress.resources[Resource::Experience]` with `.production`:
-`per_hour`, `limit`, `last_collectable` (+ the time it was updated). Collectable now =
-`min(limit, last_collectable + per_hour * hours_since_update)`. Command: `Command::FortressGather { resource: Experience }`
-(free, whitelisted, never needs mushrooms).
-- Collect when collectable ≥ 50 % of `limit` (`COLLECT_SHARE_PCT`) or when it fills within 45 min (`FULL_SOON_MIN`).
-  Minutes to full = `(limit - collectable) * 60 / per_hour`.
-- **A full stock STOPS producing** (user: "XP must never overflow"). The XP storage of the Academy is not shared with wood/stone.
-- The Academy's XP is the only resource the helper touches (wood/stone are the user's business; he uses them for upgrades).
-- Verification: the log line `[fortress] Collecting Experience (about N of LIMIT)`; compare the character's XP before/after.
-- ❓ The user wants "when about half full" – confirm 50 % and whether he prefers a different threshold; a stock that is
-  half full is also the moment a visit is cheap to justify.
-- Does the XP count immediately toward a level-up? ⏳ (should, verify once.)
+Priority legend: **P1** = wanted explicitly, **P2** = wanted explicitly, needs captures/research, **P3** = the helper's own
+suggestions for the user to accept/reject.
+
+### 6.1 Academy XP (P1) ✅ (`src/fortress.rs`)
+`gs.fortress.resources[Resource::Experience]`, `.production`: `per_hour`, `limit`, `last_collectable` (+ update time).
+Collectable now = `min(limit, last_collectable + per_hour * hours_since_update)`. Command `FortressGather { resource:
+Experience }` (free). **Collect when ≥ 50 % of `limit`** (user: 50 % is fine) or when it fills within 45 min
+(`minutes_to_full = (limit - collectable) * 60 / per_hour`). A FULL stock stops producing – never let it overflow. XP stock
+is separate from wood/stone. Also collect wood/stone at ≥ 50 % (free, ✅ in StFuGAME) ❓ ask whether the user wants that
+(he uses them for his own upgrades; loot from attacks can exceed the cap, so overflow of production is cosmetic).
+
+### 6.2 Scrapbook – see §7 (P1).
+
+### 6.3 Guild fights + free guild dailies (P1) ✅ (`src/guild.rs`, `src/battles.rs`, docs/guild.md, docs/battles.md)
+- Sign-up: `gs.guild.attacking` / `defending` hold planned battles (attacks include raids); our member entry shows joined
+  (`battles_joined`: sf-api reads value % 100, raw `010`/`100`/`000`, a raid sign-up may be invisible → remember our
+  sign-ups on disk). Not joined + future battle → `GuildJoinAttack` / `GuildJoinDefense` (free). Once per battle (kind+time).
+  `not 24 hours member` right after joining a guild → retry after 4 h. ⏳ unverified in StFuGAME: whether `Update`
+  refreshes planned battles. ❓ Battle times / how far ahead the leader schedules them → poll cadence (a poll every ~30 min
+  while ON is cheap; one more right before the known battle time).
+- **Once-a-day free battles (✅ docs/battles.md, user-approved there):** Demon Portal (`PlayerPortalBattle:`, level ≥ 99,
+  does NOT use the Dungeons cooldown), Guild Portal (`GroupPortalBattle:`), Guild pet vs hydra (`GroupPetBattle:0`, NEVER
+  `use_mushroom: true`; refused if the guild has no pet = expected). Retry rule: a kind counts as done only when the state no
+  longer offers the fight; otherwise retry hourly, max 4/day.
+- The bot never joins/leaves guilds or buys guild skills (user does).
+
+### 6.4 Gem Mine + selling gems (P1/P2) ✅ (`src/gems.rs`, docs/fortress.md "Gem Mine")
+- Cycle: gem search takes ~50 min; a finished search is collected with `FortressGemStoneSearchFinish { mushrooms: 0 }` (needs a
+  free backpack slot, ✅ rule: collect when ≥ 2 slots are free, or 1 slot free and the gem can be socketed right away); the gem
+  type is known before collecting from `gem_search.target`. Then socket or sell, then start the next search.
+- **Selling gems is allowed** (user). **❓ Starting a search costs ~150 g** (a decision: allow it as the one gold exception
+  with a cap, e.g. only while gold > X or max N searches/day? The user said "no gold spending", then also "start gem mining
+  automatically" – these conflict, ask). StFuGAME starts a search only when gold stays ≥ 2× the shop reserve + next fortress
+  build; the new project has no shop logic, so it needs its own reserve rule (config: `gold_keep`).
+- ❓ **Socketing**: StFuGAME socketed the gem where `socket_gain` (Arena formula + main/CON balance, weapon gem ×2) is highest
+  and above `MIN_SWAP_GAIN`; a replaced gem is lost. The user handles equipment by hand → default proposal: the bot only
+  socket-swaps when the gain is clearly positive (main attribute/CON/black over a worse/empty socket), sells the rest, and
+  alerts for anything it cannot place (rare tier). Keep ≤ 2 loose gems (`MAX_LOOSE`).
+- Selling: command `SellShop { inventory/position }` (whitelisted in StFuGAME's `safe.rs`), accepted ONLY when the item at that
+  position is a gem. Epic items etc. are never touched.
+- The Gem Mine is limited to level 1 until character level 125 (a rule of StFuGAME's fortress logic; the user's main
+  decides).
+
+### 6.5 Underworld: collect gold and souls (P2) ⏳ NOT built in StFuGAME
+No code or captures in StFuGAME (`docs/nakeds.md` only keeps a naked-player list for Underworld attacks). sf-api 0.4.4 knows the
+Underworld (`gs.underworld`: buildings Gold Pit, Soul Extractor, … with production/limits like the Fortress; commands for
+collecting, building, upgrading, attacking, `UnderworldCollect`-like ⏳ verify exact names in the crate source).
+Do: model it exactly like Academy XP: store per resource `per_hour`/`limit`/last collectable; collect at ≥ 50 % of limit
+or ≤ 45 min before full. Collecting is free. Never build/upgrade/lure/attack (user's decisions). Needs one capture of the
+collect request from the user's browser (DevTools → Network, `cmd.php`, the request line + response) if sf-api lacks it.
+Can some resource overflow-stop like the Academy? Assume yes, never let it.
+
+### 6.6 Arena Manager (idle game) (P2) ✅ implemented + verified in StFuGAME (`src/idle.rs`, docs/idle.md)
+Unlocked at character level 105. `gs.idle_game`, commands `IdleUpgrade { typ, amount }` (One/Ten/TwentyFive/Hundred, NEVER
+`Max`), `IdleSacrifice` (= `IdlePrestige:0`). Currency "dollars" is not gold/mushrooms. Rules from the user:
+- Every ~20 min a pass: buy toward the next **breakpoint** of the user's list (levels 25/50/100/250/500/1000/2500 double a
+  building) – buy EXACTLY up to the target (no overshooting batches), buy as much of the next unreached step as affordable and
+  invest nowhere else while saving for it. The full 70-step order (10 buildings × 7 breakpoints) is in docs/idle.md
+  ("Full list"); port `idle::STEPS`. Past the end: cheapest next level.
+- **Prestige rule:** sacrifice when the runes it would give (`sacrifice_runes`) ≥ the runes already owned (`current_runes`),
+  the first one at 20 (20 → 40 → 80 …); runes are never spent; the +5 %/rune bonus survives. ✅ verified live 2026-11-07.
+- The merchant (sells everything for mushrooms) is NEVER used.
+- Journal `idle.log` with a state line per pass (runes, gain, resets, money).
+- ❓ Confirm the user has the Arena Manager unlocked and wants the same list.
+
+### 6.7 Dungeons / Twister / Tower / Portals (P1) ✅ (`src/dungeons.rs`, docs/dungeons.md, docs/twister.md, docs/tower.md)
+- One fight whenever the hourly cooldown is over, NEVER for mushrooms; choice: lowest enemy level, at a similar level weaker
+  stats (`Dungeons::current_enemy`). Not with a full inventory. Guarded by `cooldown_free` + `UpdateDungeons` for fresh timers.
+  Dungeon wins also fill the scrapbook's MONSTER part (bestiary) – good for the % bonus.
+- **Twister:** a win with > 90 % HP left leaves the dungeon timer in the past → the next floor is free (chain), command
+  `PlayerDungeonBattle:15/0` (✅ capture + implemented, see docs/twister.md; `safe::forget_dungeon_fight`).
+- **Tower** (level 125+, 4 vs 1 with the 3 companions, `PlayerTowerBattle:<level>/0`, shares the hourly cooldown): a lost fight
+  burns the slot → only fight when a win estimate (sf-api `simulate` supports companions) says it is likely; the bot cannot
+  gear the companions (the user does by hand; StFuGAME's companion/wash logic is NOT part of this project). Win reward:
+  +1 % City Guard reward and an epic (needs a free slot).
+- Portals as in §6.3.
+- ❓ Does the user want the bot to use the hourly slot on Tower/Twister at all times, or prefer normal dungeons until the
+  win estimate says yes? (default: estimate-gated.)
+- **Loot problem:** every win drops items into the backpack and the bot is not allowed to sell non-gems → backpack fills →
+  Dungeons stop ("not with a full inventory"). ❓ Decide: (a) the user empties the backpack in his daily session and the bot just
+  alerts when ≤ 2 slots are free (default), (b) allow selling plain non-epic items (a gold GAIN) with strict rules.
+
+### 6.8 Fortress soldiers, attacks, counter-attacks (P2) ✅ (docs/fortress.md "Soldiers and attacks", `fortress::military`)
+User asked for attacks "and mainly counter-attacks" and soldier recruiting ("verbování" – read as recruiting/training soldiers;
+❓ confirm he does not mean something else):
+- Train melee soldiers automatically up to the maximum (a soldier costs ~15 wood + 5 stone, ~10 min; cheap). Wood/stone
+  are needed, not gold; the Barracks level limits the count (user builds it).
+- Attack with ONE soldier at a time (`FortressAttack { soldiers: 1 }`), preferring the opponent the fortress offers; an attack always uses
+  up the soldier, so it must be worth more than one soldier (loot vs cost rule; a won attack gave ~632 wood + 196 stone +
+  honor ✅). **Counter-attacks** via `FortressSetCAEnemy` (✅ whitelisted, the main source of resources per the user's old
+  notes). Free change of the opponent: only when the server offers it free; `FortressNewEnemy` with gold/mushrooms is never used.
+- The user's rule: NEVER upgrade the Wall; never speed up builds (not in scope anyway).
+- sf-api commands: `FortressBuildUnit { unit: Soldier, count }`, `FortressAttack`, `FortressSetCAEnemy`, `FortressUpgradeUnit`
+  (soldier level upgrade costs resources, ❓ allow? default: no, it is a build decision).
+- Loot may exceed the storage cap ✅ (only build time is a bottleneck for the user).
+
+### 6.9 Small dailies and alerts (P3, helper's suggestions – ask the user)
+- ✅ Daily login bonus (`CollectCalendar`) and the one free Wheel of Fortune spin a day (`daily.rs`, never for mushrooms or lucky coins).
+- ✅ Free beer (first beer of the day is free with the "Thirsty Wanderer" Belt enchant 71): it is Tavern territory → leave to the
+  user unless he wants it (❓).
+- **Alerts** (`alerts.rs`: log line + Windows toast + a "needs you" list in the status file): backpack almost full, a gem the bot
+  could not place, Academy/Underworld stocks overflowing because the bot was OFF, guild battle sign-up refused,
+  session ejection, the event calendar (weekly events start Friday 00:01 – Sunday 23:59; see docs/events.md), Tower win estimate
+  suddenly positive, scrapbook hunt found a legendary-wearing target. ✅ StFuGAME has `docs/alerts.md` (a bell with the user's answers).
+- A tiny daily "what the bot did" report (XP collected, fights, scrapbook % before/after, gems sold, runes) – 20 lines in
+  `logs/daily.md`; the user can glance at it after his midnight session.
+- Possible later ideas (NOT suggested for now): Witch/toilet/blacksmith/weapon shop/potion management and the Tavern are
+  hand territory; don't automate.
+
+### 6.10 Cooldown budget (so the jobs do not fight each other)
+| Resource | Used by |
+|---|---|
+| Arena/HoF fight cooldown (~10 min, shared) | scrapbook hunts (§7), the optional leftover Arena XP wins |
+| Dungeons hourly slot (shared with Twister + Tower) | §6.7 |
+| Demon Portal / Guild Portal / Guild pet: once a day each | §6.3 |
+| Fortress soldier training/attack | §6.8 |
+| Unlimited free calls | `Update`, `ViewPlayer`, `ViewScrapbook`, `HallOfFamePage`, collecting, Arena Manager upgrades |
 
 ---------------------------------------------------------------------------------------------------------------------
 
-## 7. Scrapbook – the big one (design from lessons learned)
+## 7. Scrapbook – the big one
 
 ### 7.1 Data model ✅ (port `src/scrapbook.rs` from StFuGAME)
-- `Command::ViewScrapbook` → bitmask (URL-safe base64): bit 1..=800 = monsters ("bestiary", seen by fighting them in
-  Dungeons/Tower – the user does these himself), bit 801..4224 = items. sf-api keeps its position table private, so StFuGAME
-  repeats it. sf-api's table maps 36 positions (talisman models 50–74 twice, some weapons) onto idents that already exist
-  → **3358 distinct item idents** (539 accessories, 749 weapons/shields, the rest armor).
-- **The game's percentage = (owned items + seen monsters) / 2506** ✅ (fitted from 2-decimal profile values of four
-  characters; the user's main showed 27.37 % = 686/2506). Per-category percentages in the profile do not reproduce –
-  display only the total, and compare only with ourselves.
-- An item enters the scrapbook by owning it ONCE, or by **beating a player who wears it** ✅ (user, and confirmed: a win vs
-  a player wearing ~10 items gave +5 – i.e. only the items we lacked).
-- `missing_on(equipment, scrapbook)` = how many of an opponent's worn idents we lack. Equipment of other classes counts,
-  those are exactly the items we can never find ourselves.
+- `ViewScrapbook` → bitmask (URL-safe base64): bits 1..=800 = monsters (bestiary: dungeon/Tower fights), bits 801..4224 =
+  items. sf-api's table maps 36 positions onto already-existing idents → **3358 distinct item idents** (539 accessories, 749
+  weapons/shields, the rest armor).
+- **The game's percentage = (owned items + seen monsters) / 2506** ✅ (fitted: four 2-decimal profile values; the user's main
+  showed 27.37 % = 686/2506). The per-category profile percentages do not reproduce; show only the total.
+- Items enter the scrapbook by owning one once, or **by beating a player who wears it** ✅ (a win vs a player with ~10 items:
+  +5, only the missing ones).
+- `missing_on(equipment, scrapbook)` counts an opponent's worn idents we lack. Other classes' items count, they are exactly
+  what we can never find ourselves.
 
-### 7.2 What went wrong in StFuGAME (so do NOT repeat it)
-From `hunts.log` of 12 characters, 2026-10-14..27: 2431 scrapbook hunts, **2399 (98.7 %) found no opponent**, 52 fights
-(all won, +129 items, 2.5 per win, best +12). Causes:
-1. Search walked from the BOTTOM of the Hall of Fame upwards looking at the "weakest by honor" – level-1-ish players wearing
-   starter gear that we own already.
-2. Candidates had to be "clearly weaker" (power ≤ 0.6 → 0.8 × ours, plus a level cap in most hunts) – a tiny pool.
-3. Only 6 players per page were inspected, ~10–20 pages, and a search ran at most once per 30 min, then the whole result
-   was thrown away (nothing cached).
-4. The hunt only ran when ALL other fight duties were done (free time), so it hardly ran at all.
-5. A human sees the item list of a player in the HoF, thinks "he has legendary X", and attacks THAT player. The bot picked
-   by power/honor, not by what the player wears. The user's hand-play beat the bot for exactly this reason.
+### 7.2 What went wrong in StFuGAME (don't repeat)
+`hunts.log`, 12 characters, 2026-10-14..27: 2431 scrapbook hunts, **2399 (98.7 %) found nobody**, 52 fights (all won, +129
+items, 2.5 per win, best +12). Causes: (1) search from the BOTTOM of the Hall of Fame, weakest by honor = level-1 players in
+starter gear; (2) a tiny "clearly weaker" pool (power ≤ 0.6 → 0.8 × ours, level cap); (3) 6 players/page inspected, ≤ 20
+pages, one search per 30 min, result thrown away; (4) hunts ran only in leftover time; (5) the human looks at WHAT a player
+wears and attacks him, the bot picked by power/honor only. The user's hand-play beat the bot for exactly these reasons.
 
-### 7.3 New design: crawl first, cache, then hunt
-**Principle: separate FINDING targets (many cheap-ish `ViewPlayer` calls, spread out over time, cached on disk) from
-FIGHTING (one fight per Arena cooldown, using the best cached target).**
+### 7.3 New design: crawl → cache → hunt (user answers 2026-11-27 included)
+**Separate FINDING targets (many `ViewPlayer` calls spread over time, cached on disk) from FIGHTING (one fight per free
+Arena cooldown on the best target).** No Arena XP fights; hunts are the Arena cooldown's main user.
 
-*Crawler* (runs inside visits, throttled, interruptible by every presence layer):
-- Sample the Hall of Fame across the WHOLE rank range from "just below our rank" down to the bottom, not only the bottom.
-  Stratify by LEVEL (players at each level wear shop/dungeon gear of that level bracket; different brackets = different
-  `model_id`s) and by CLASS (other classes' items are the ones we lack; prefer pages/players of classes where our missing
-  list is largest). ❓ ask the user his level, class, rank and total scrapbook %; with a high-level main almost the whole
-  Hall of Fame is "weaker", so the pool is huge.
-- Pages give name/class/level/honor/guild only → a `ViewPlayer` is needed to see gear. Pre-score from the list to spend
-  fewer calls: level close to ours (more varied/higher-tier gear), class with many missing items, honor not tiny, not a
-  player we already harvested recently. Randomise so we do not rescan the same pages.
-- Budget: ~600 `ViewPlayer`/h at the 2.5–7 s pacing. Config: max N views per visit and per day. Prefer many short visits
-  of useful size over one long visit. ⏳ Find out whether the server rate-limits `ViewPlayer`; none seen so far.
-- **Cache** (`data/players.json`): per player name: `{level, class, rank, honor, equipment idents, seen_at, harvested_gear_hash}`.
-  Entries expire after ~3–7 days (gear changes). Keep the global "missing set" (3358 − owned) and recompute each target's
-  `gain = |wears ∩ missing|` lazily whenever the scrapbook changes.
-- A "monster" gain is NOT available from players; skip.
+**A. Where are we missing the most? (user: "check what class/armor types/weapons we lack and choose classes by it")**
+From the bitmask compute the missing set per `(class, slot/typ)` and per `model_id` bracket. Items are class-specific: a
+player's class tells which pool his gear comes from, and the Hall of Fame LIST already shows class and level without a
+`ViewPlayer`. So the crawler:
+- weights each class by its missing items (e.g. Warrior armor 120 missing, Mage 40 → sample Warriors three times as often);
+- learns the level ↔ `model_id` relation from the cache (which level brackets wear which model ids) and favours levels
+  whose brackets contain many missing ids – gear tiers depend on level, so a level-100 and a level-300 player offer different items;
+- uses the weapon/shield/accessory slots too (accessories are class independent: amulets/rings/talismans).
 
-*Hunter* (one fight per free cooldown, only when the presence checks pass):
-1. Take cached candidates sorted by `gain` desc (tie → higher win chance). Require gain ≥ `MIN_GAIN` (start at 3, tune
-   with data: 52 fights gave 2.5 avg in the old weak search, so a good search should reach 4–8).
-2. **Refresh right before the fight**: `ViewPlayer` the target again – gear may have changed, he may have been
-   promoted out of reach. Recompute gain and win chance; if gain dropped below the threshold, drop him and take the next.
-3. **Win chance matters, a loss gives NOTHING for the scrapbook** (and costs honor; ❓ ask how much the user cares about
-   his rank/honor, since losses lower it). Start with StFuGAME's cheap power formula
-   (`arena::power`: 100 % main attribute + 80 % CON + 27 % LCK + 2 % secondary attributes; port from `src/arena.rs`,
-   `SIDE_WEIGHT`, `total()`), require `power(opp) ≤ ratio × ours` (ratio 0.8 was used for scrapbook hunts), and ⏳ upgrade
-   to the real fight simulation (`src/arena.rs` has "simulated win chance" used by the Arena; reuse it for a real
-   probability, then fight only when ≥ ~85 %). Log predicted vs. actual to calibrate.
-4. `Command::Fight { name, use_mushroom: false }` – only if `safe::cooldown_free` says the cooldown is over. NEVER with
-   mushrooms.
-5. After the fight: `ViewScrapbook` + `Update`; log `before → after` items, the target, predicted gain vs actual. Mark the
-   target `harvested` with his gear hash (so we do not fight him again for nothing; re-eligible only if his gear changed).
-6. Journal every attempt in an uncapped file (`logs/hunts.log`), this was the best debugging tool in StFuGAME:
-   `vs <name> | win/loss | predicted gain | scrapbook A -> B`, and "no candidate" lines with the reason (too strong /
-   no missing item / cache empty) – StFuGAME did not log the reason and regretted it.
+**B. Crawl** (inside the ON session, throttled, interrupted by every presence check):
+- Sample the WHOLE Hall of Fame range randomly (not only the bottom), pre-scored from the list: class weight, level
+  weight, not harvested recently. `ViewPlayer` the best pre-scored players; budget ~600 `ViewPlayer`/h at the 2.5–7 s pacing,
+  configurable per hour/day; ⏳ check whether the server rate-limits `ViewPlayer` (none seen).
+- **Opponent pool without a fixed bound (user's idea: "if my renown is 2000 also look at people with 4000+; it is almost
+  certain I'd kill them – but no fixed boundary, find a rule"):** do not filter by honor/rank/level at all in the
+  crawl; strength is decided by the win estimate (7.4). Honor ≠ power; high-honor players wear more/better items we lack,
+  and for a strong main many of them are still weak targets. (Interpretation: "věhlas" = Hall-of-Fame honor, ❓ confirm.)
+  Learn the rule from data: log (opponent honor/rank/level/power, predicted win chance, outcome) and fit a threshold per
+  stratum.
+- **Cache** (`data/players.json`): per player `{name, class, level, rank, honor, equipment per slot, seen_at}`. **Gear changes
+  daily** (a player may swap several items a day): the cache is ONLY a pre-score; before every fight the target is
+  re-`ViewPlayer`ed and the gain recomputed from the CURRENT gear. TTL of an entry for pre-scoring ~3 days; a diff of
+  slots flags "recently changed" players (changers are likely to wear new things → rescan).
+- Skip players who were harvested with unchanged gear (store a per-player gear hash at harvest time).
 
-*Alternative sources of items worth a look (⏳ unproven):*
-- Guild members of other guilds via `ViewGuild` / the guild's member list (fewer calls to find well-geared players);
-  friends; players around our own rank ± some pages (similar gear tier but different classes).
-- Arena: the 3 offered opponents are visible by `ViewPlayer` anyway – if the user ever wants the 10 daily XP wins done
-  by the helper, pick among the 3 the one that is weak enough AND wears the most missing items (free scrapbook bonus).
-  ❓ not wanted unless the user says so.
+**C. Hunt (one fight per free cooldown, presence OK)**
+1. Candidates sorted by `gain × P(win)` (expected new items), require `gain ≥ MIN_GAIN` (start 3) and `P(win) ≥ 0.85`
+   (config; ❓ the user said lost HoF fights do not bother him but we should focus on WINNING the ones that bring items; so
+   the threshold favours wins but may drop to ~0.7 for very high gain, e.g. gain ≥ 8).
+2. Refresh the target (`ViewPlayer`), recompute gain + win chance; below threshold → next.
+3. Win chance: start with StFuGAME's cheap power formula (`arena::power`: 100 % main attribute + 80 % CON + 27 % LCK + 2 %
+   secondary; `SIDE_WEIGHT`) as a pre-filter, and the **real fight simulation** (sf-api `simulate`, used for the Arena in
+   `src/arena.rs`) for the decision. Log predicted vs actual to calibrate.
+4. `Fight { name, use_mushroom: false }` only when `cooldown_free`.
+5. After: `ViewScrapbook` + `Update`; journal `vs <name> | class/level/honor | predicted gain, P(win) | win/loss | scrapbook A -> B`;
+   "no candidate" lines carry the REASON counts (too strong / no missing item / cache empty / rejected by gain).
+6. Daily cap (config) on hunts so nothing runs wild; stops when the scrapbook is complete.
 
-*Metrics to watch* (dashboard line in the log is enough): scrapbook % per day, items gained per fight, share of searches
-without a candidate, `ViewPlayer` calls per gained item, win rate.
+### 7.4 Metrics
+Scrapbook % per day, items per fight, share of hunts without a candidate, `ViewPlayer` per gained item, win rate vs predicted.
+Target to beat: the old bot's 2.5 items/win and 1.3 % hit rate.
+
+### 7.5 Ideas worth a try (⏳ unproven)
+- Players near our own rank ± a few pages wear similar tier gear in other classes; guild members of well-geared guilds via
+  `ViewGuild` (cheaper way to find several well-geared players); friends.
+- Items already owned by us on OTHER classes: nothing; only the ident matters.
+
+### 7.6 The one Arena exception
+If the day's 10 Arena XP wins are not done by ~21:00 (state: `arena.fights_for_xp < 10`), the bot may finish them before
+midnight (user: only if still unwon). Among the 3 offered opponents pick the weak enough one wearing the most missing
+items (a free scrapbook bonus), fight off cooldown only. Never otherwise.
 
 ---------------------------------------------------------------------------------------------------------------------
 
-## 8. Guild fights: automatic sign-up
+## 8. Where the old code lives (StFuGAME repo, read it, don't copy blindly)
 
-✅ From StFuGAME (`src/guild.rs` `battles`, docs/guild.md):
-- `gs.guild.attacking` / `gs.guild.defending` hold a planned battle (attacks include raids, `is_raid`); our own member entry
-  shows whether we already joined (`battles_joined`).
-- If a future battle exists and we are not joined: `Command::GuildJoinAttack` / `Command::GuildJoinDefense` (free,
-  whitelisted). Sign up for each battle (kind + time) only ONCE per run in case the command toggles.
-- `battles_joined`: sf-api reads value % 100; the raw value is 3 digits (`010`/`100`/`000`) and a raid sign-up may not
-  appear → keep a local memory of what we signed up for (persist it to disk, our visits are short).
-- Error `not 24 hours member` right after joining a guild → retry after 4 h (not hourly, it does not change before 24 h).
-- ⏳ Unverified in StFuGAME: whether a normal `Update` refreshes the planned battles or a `Poll`/guild view is needed – test
-  in phase 0 and record. ❓ When are attacks/defenses/raids scheduled and how long before the fight does the leader set
-  them? (Determines the visit schedule: a visit right before the latest sign-up deadline is enough; the sign-up must happen
-  before the battle starts.) ❓ Does the user want to be signed up for EVERYTHING (raids included)? Default: yes, as StFuGAME.
-- Do NOT touch guild joining/leaving/skills – the user manages his guild (the old bot had a whole guild-switching module
-  that is explicitly NOT wanted here).
+`src/safe.rs` (chokepoint, whitelist, watchdogs, tests), `src/session.rs`, `src/scrapbook.rs`, `src/hunt.rs`
+(`find_opponent`, fight + `hunts.log`), `src/arena.rs` (`power`, `total`, simulation, `Fight`), `src/fortress.rs`
+(`should_collect`, `collect`, `minutes_to_full`, `military`), `src/gems.rs`, `src/idle.rs` (`STEPS`, `rune_rule`),
+`src/battles.rs`, `src/guild.rs` (`battles` only), `src/dungeons.rs` (+ `twister_chain`), `src/schedule.rs`, `src/daily.rs`,
+`docs/{scrapbook,guild,battles,idle,fortress,tower,twister,dungeons,alerts,architecture,controls}.md`.
 
 ---------------------------------------------------------------------------------------------------------------------
 
 ## 9. Safety chokepoint (`safe.rs`) – what to copy
 
-- `send(session, cmd)`: (1) refuse any command not in `is_allowed`; (2) cooldown guards for `Fight`; (3) random 2.5–7 s
-  pause; (4) 60 s timeout; (5) after the response compare the mushroom count with the previous one: any decrease →
-  `process::exit(2)` + message box (the old allowance mechanism for narrow exceptions is NOT needed: allowance 0 always).
-- Initial whitelist (everything else refused): `Update`, `ViewPlayer`, `ViewScrapbook`, `HallOfFamePage`, `FortressGather`
-  (Experience only), `Fight { use_mushroom: false }` (off cooldown, name = a Hall-of-Fame target), `GuildJoinAttack`,
-  `GuildJoinDefense`, plus whatever login needs. Unit-test the whitelist (a test per forbidden command family, like
-  StFuGAME's tests that pin `mushrooms: 1` variants as forbidden).
-- `send_raw` (our `session.rs`) for keys sf-api ignores (needed to read raw responses of captured commands).
-- Unknown/unmapped server data must never stop the bot: log it and continue.
+- `send(session, cmd)`: refuse unknown commands; cooldown guards (`Fight`, `FightDungeon`, `FightTower`, twister chain);
+  random 2.5–7 s pause; 60 s timeout; after the response compare **mushrooms (any decrease → `exit(2)` + dialog)** and
+  **gold (a decrease not explicitly allowed → stop the job and alert)**.
+- Initial whitelist: `Update`, `UpdateDungeons`, `ViewPlayer`, `ViewScrapbook`, `HallOfFamePage`, `FortressGather`,
+  `FortressBuildUnit{Soldier}`, `FortressAttack{1}`, `FortressSetCAEnemy`, `FortressGemStoneSearchFinish{mushrooms:0}`
+  (and `FortressGemStoneSearch` only if the gold exception is granted), `SellShop` (gems only, checked against the state),
+  gem socketing (the exact command used by StFuGAME's `gems.rs`), `Fight{use_mushroom:false}`,
+  `FightDungeon{use_mushroom:false}`, `FightTower{use_mush:0}`, `FightPortal`, `GuildPortalBattle`,
+  `GuildPetBattle{use_mushroom:false}`, `GuildJoinAttack`, `GuildJoinDefense`, `IdleUpgrade{One..Hundred}` (affordable,
+  never `Max`), `IdleSacrifice` (only when due), `CollectCalendar`, Underworld collect (after capture). Anything else
+  refused. A unit test per forbidden family (mushroom variants pinned as forbidden).
+- `send_raw` for keys sf-api ignores.
 
 ---------------------------------------------------------------------------------------------------------------------
 
-## 10. Build plan (each step separately, tested by the user on a test account first)
+## 10. Build plan (each step separately, user-tested on a test account first, dry-run before live)
 
-0. **Experiments** (§5.1) + answers to the ❓ questions below → `docs/session.md`, `docs/precedents.md`.
-1. Skeleton: `.env` loading (never print), single instance, tray (Pause / I'm playing 2 h / Open log / Exit), logging,
-   `session.rs` with timeout, `safe.rs` with whitelist + watchdog + tests. Login → `Update` → logout; log the state.
-2. `presence.rs` + `scheduler.rs` (no features yet, just "would I log in now? why/why not" lines in the log for a couple
-   of days so the user can judge the detection WITHOUT the bot ever logging in = dry-run mode, a config flag).
-3. Academy XP collection (smallest feature, validates the visit model end to end).
-4. Guild fight sign-up.
-5. Scrapbook: port `scrapbook.rs`, add the cache + crawler in dry-run (crawl only, no fights) and let the user look at
-   the "top 20 targets by gain" in the log; only then enable fights with a low daily cap.
-6. Tune: thresholds, win-chance model, schedule; update docs after every step.
-
----------------------------------------------------------------------------------------------------------------------
-
-## 11. Open questions for the user (ask, then record in `docs/precedents.md`)
-
-1. Where do you play the main (browser name / Steam / phone)? How can the PC see it (process, window title)?
-2. Your playing hours (quiet hours)? Should "I'm playing" default to 2 h?
-3. Main's class, level, rank, scrapbook % now, and how many fights per day may the helper do?
-4. Do you mind lost fights (honor/rank loss)? Minimum win probability? Prefer not to fight players in your own guild/friends?
-5. Visit style for hunting: one fight per login, or stay logged in across several cooldowns while presence checks pass?
-6. Academy: collect at 50 % of the limit OK? Anything else in the Fortress you want collected (wood/stone: no)?
-7. Guild: sign up for attacks, defenses AND raids? Ever skip one?
-8. The 10 daily Arena XP wins: do them yourself (default) or let the helper do them with scrapbook-aware opponent choice?
-9. Does your main have the Belt enchant "Thirsty Wanderer" or anything else the helper should know about? (Probably not
-   relevant; the Tavern is yours.)
+0. Experiments (§5.1) + the ❓ answers → `docs/session.md`, `docs/precedents.md`.
+1. Skeleton: `.env` (never printed), single instance, tray ON/OFF/I'm playing, logging, `session.rs` with timeout, `safe.rs`
+   with whitelist + both watchdogs + tests. Login → `Update` → log the state.
+2. `presence.rs` + state machine in dry-run (days of "would log in / blocked because X" lines, never logging in).
+3. Academy XP (smallest feature; validates the loop) + Underworld collection once captured.
+4. Guild sign-up + daily battles (portals, hydra).
+5. Arena Manager (port; strongest tested logic).
+6. Dungeons + Twister (+ Tower once the estimate exists).
+7. Gem Mine collect/sell; search start only after the gold decision.
+8. Fortress soldiers/attacks/counter-attacks.
+9. Scrapbook: port `scrapbook.rs`, crawler + cache in dry-run (log the "top 20 targets by gain × P(win)"), then fights with a low
+   daily cap; tune thresholds from `hunts.log`.
+10. Alerts + daily report. Update docs after every step.
 
 ---------------------------------------------------------------------------------------------------------------------
 
-## 12. Reference: where the old code lives (StFuGAME repo)
+## 11. Answers so far (2026-11-27) and OPEN questions
 
-`src/safe.rs` (chokepoint), `src/session.rs` (`send_raw`, timeout), `src/scrapbook.rs` (bitmask, `missing_on`, `GAME_TOTAL`
-2506), `src/hunt.rs` (`find_opponent`, fight + journal `hunts.log`), `src/arena.rs` (`power`, `total`, simulated win chance,
-`Command::Fight`), `src/fortress.rs` lines ~300–370 (`should_collect`, `collect`, `minutes_to_full`), `src/guild.rs`
-(`battles`, `GuildJoinAttack/Defense`), `src/schedule.rs` (`schedule::next`), `docs/scrapbook.md`, `docs/guild.md`,
-`docs/architecture.md` (pitfalls), `docs/controls.md` (session conflict note).
+**Answered by the user:** scope widened as in §1; Academy ≥ 50 % fine; scrapbook: weight classes/armor types/weapons by what
+is missing, search a wider spectrum without a fixed power/honor bound; sign up for attacks/defenses/raids (yes); plays in a
+browser via a Steam-linked login, ~00:00–02:00 (not fixed); lost Hall of Fame fights are fine but focus on WINNING the
+item-bringing ones; no Arena fights (unless the 10 daily XP wins are still open); manually switching the bot off/on once a
+day is acceptable; no mushrooms, no gold spending, selling gems allowed.
+
+**Open ❓ (ask first, record in precedents):**
+1. Gem search start costs ~150 g: allow with a gold cap, or never? Socketing by the bot or sell/alert only?
+2. Backpack policy for dungeon/Tower/fortress loot: alert only, or allow selling plain non-epic items?
+3. Main character: class, level, rank, scrapbook %, Fortress/Gem Mine/Underworld/Arena Manager/Tower unlocked? Honor range?
+4. "Věhlas" = Hall of Fame honor? Minimal win probability for a hunt (default 0.85) and minimum gain (default 3)?
+5. "Verbování vyjáků": soldiers recruiting/training (assumed)? Allow soldier level upgrades? Collect wood/stone too?
+6. Quiet window default 00:00–02:30, auto-resume after 3 h? Real window title / does a tab keep an open connection?
+7. Underworld: please capture (browser DevTools → Network) the "collect gold" and "collect souls" requests + responses.
+8. Guild battle times and how far ahead the leader schedules them.
+9. Twister/Tower: estimate-gated (default) or always?
+10. Alerts: toast + log enough? Daily report wanted?
