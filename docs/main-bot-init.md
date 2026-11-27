@@ -19,8 +19,13 @@ the day. If it gets too complicated, "switching the bot off and on once a day" i
 
 **The bot automates everything that would otherwise need checking several times a day**, with the hard limits:
 - NEVER spends mushrooms.
-- NEVER spends gold, with exactly one exception class decided so far: it may SELL gems (income, not spending). Anything
-  else that costs gold (e.g. a gem-mine search, 150 g) needs an explicit ❓ decision – see §6.
+- Gold: the bot spends NO gold except the Gem Mine search (~150 g each; user 2026-11-27: "technically yes, for the gems")
+  and it may SELL gems (income). Anything else that costs gold needs an explicit decision. A search starts only while gold
+  stays >= a configurable `gold_keep` (the user's main holds ~26 M gold, so practically unlimited).
+- **Every mechanic is gated twice (user 2026-11-27):** (1) a mechanic runs ONLY when the character meets its unlock
+  requirements (level, building built, feature present in the game state – see §6.0), so nothing is attempted before it exists;
+  (2) every mechanic has its own on/off **toggle in the app** (persisted in `data/toggles.json`), changeable at any time,
+  taking effect on the next pass (a running action finishes, nothing is interrupted halfway).
 - Never touches what the user does by hand (list above) and never takes anything away from the user's daily routine
   (it must not use up things he wants to do himself, e.g. daily expedition Thirst for Adventure, shop passes).
 
@@ -71,7 +76,7 @@ spending, pets' fights, Underworld/Fortress building decisions, guild joining/le
 
 - Rust, crate **`sf-api` (0.4.4 in StFuGAME; check crates.io for a newer one first)**, `tokio`, `dotenvy`, `serde_json`,
   `chrono`. Reference of API usage: github.com/tjira/rsfb (do not copy, only look).
-- Windows 11 desktop. Tray icon (`tray-icon`): **ON / OFF** (the main switch), "I'm playing (2 h)", Dry-run on/off, Open log,
+- Windows 11 desktop. Tray icon (`tray-icon`): **ON / OFF** (the main switch), "I'm playing (2 h)", Dry-run on/off, one switch per mechanic (§6.0), Open log,
   Exit. A window is optional; the old project has a tao+wry window, for one character tray + log + a small status text file is
   enough (a status/"what did the bot do today" page can come later). Release build has no console
   (`#![windows_subsystem = "windows"]`), single-instance guard (named mutex).
@@ -204,10 +209,10 @@ is separate from wood/stone. Also collect wood/stone at ≥ 50 % (free, ✅ in S
 - Cycle: gem search takes ~50 min; a finished search is collected with `FortressGemStoneSearchFinish { mushrooms: 0 }` (needs a
   free backpack slot, ✅ rule: collect when ≥ 2 slots are free, or 1 slot free and the gem can be socketed right away); the gem
   type is known before collecting from `gem_search.target`. Then socket or sell, then start the next search.
-- **Selling gems is allowed** (user). **❓ Starting a search costs ~150 g** (a decision: allow it as the one gold exception
-  with a cap, e.g. only while gold > X or max N searches/day? The user said "no gold spending", then also "start gem mining
-  automatically" – these conflict, ask). StFuGAME starts a search only when gold stays ≥ 2× the shop reserve + next fortress
-  build; the new project has no shop logic, so it needs its own reserve rule (config: `gold_keep`).
+- **Selling gems is allowed** (user). **Starting a search (~150 g) is allowed** (user 2026-11-27: gold for gems is the one
+  exception). Rule: start when the mine is idle and gold afterwards >= `gold_keep` (config). The gold watchdog allows a gold
+  decrease only right after `FortressGemStoneSearch`, and only by about its price (refuse when the server price is far
+  above ~150 g; the Gem Mine's price can grow with its level).
 - ❓ **Socketing**: StFuGAME socketed the gem where `socket_gain` (Arena formula + main/CON balance, weapon gem ×2) is highest
   and above `MIN_SWAP_GAIN`; a replaced gem is lost. The user handles equipment by hand → default proposal: the bot only
   socket-swaps when the gain is clearly positive (main attribute/CON/black over a worse/empty socket), sells the rest, and
@@ -217,14 +222,50 @@ is separate from wood/stone. Also collect wood/stone at ≥ 50 % (free, ✅ in S
 - The Gem Mine is limited to level 1 until character level 125 (a rule of StFuGAME's fortress logic; the user's main
   decides).
 
-### 6.5 Underworld: collect gold and souls (P2) ⏳ NOT built in StFuGAME
-No code or captures in StFuGAME (`docs/nakeds.md` only keeps a naked-player list for Underworld attacks). sf-api 0.4.4 knows the
-Underworld (`gs.underworld`: buildings Gold Pit, Soul Extractor, … with production/limits like the Fortress; commands for
-collecting, building, upgrading, attacking, `UnderworldCollect`-like ⏳ verify exact names in the crate source).
-Do: model it exactly like Academy XP: store per resource `per_hour`/`limit`/last collectable; collect at ≥ 50 % of limit
-or ≤ 45 min before full. Collecting is free. Never build/upgrade/lure/attack (user's decisions). Needs one capture of the
-collect request from the user's browser (DevTools → Network, `cmd.php`, the request line + response) if sf-api lacks it.
-Can some resource overflow-stop like the Academy? Assume yes, never let it.
+### 6.0 Gating: unlock requirements + per-mechanic toggles (user 2026-11-27)
+Each mechanic is a `Mechanic` entry `{ id, label, available(gs) -> Result<(), reason>, default_on }`; the scheduler runs it only
+if `toggles[id] && available(gs).is_ok()`. The app shows one switch per mechanic (greyed out with the reason when
+unavailable, e.g. "needs character level 105"). Availability is decided from the CURRENT game state, not from a hardcoded
+level alone (a level is only the first check): the feature's data must exist in `gs`.
+| id | Available when (⏳ verify each live; level numbers from StFuGAME docs) |
+|---|---|
+| `academy_xp` | `gs.fortress` is `Some`, Academy level >= 1 (the Academy needs Fortress 6 in StFuGAME's plan) |
+| `fortress_military` | `gs.fortress` is `Some`, Barracks >= 1 (soldiers can be trained), a soldier ready/available |
+| `gem_mine` | `gs.fortress` is `Some`, Gem Mine built (level >= 1; StFuGAME limited its own builds to char level 125) |
+| `underworld` | `gs.underworld` is `Some` and the Gold Pit / Soul Extractor exist (production `limit > 0`) |
+| `arena_manager` | character level >= 105 AND `gs.idle_game` is `Some` (the server may send it only after the unlock) |
+| `dungeons` | level >= 10 style unlock: dungeon data present, a free backpack slot (alert otherwise) |
+| `twister` | the Twister floor is offered in `gs.dungeons`; chain only after a >90 % HP win (docs/twister.md) |
+| `tower` | character level >= 125, Light Dungeons 1-9 cleared, `gs.tower` present with 3 companions |
+| `portals` | level >= 99 (Demon Portal, Guild Portal); guild pet battle: in a guild |
+| `guild_battles` | in a guild (`gs.guild` is `Some`) and a planned battle exists |
+| `scrapbook_hunt` | Hall of Fame data loadable, scrapbook not complete |
+| `calendar_wheel` | always (daily bonus / free spin) |
+A mechanic whose requirements are not met is skipped silently (one INFO log line per day with the reason), never an error.
+A mechanic that becomes available later (level-up, building finished) starts by itself, if its toggle is on. Defaults:
+every toggle ON except those flagged as ❓ decisions (`underworld_alu_collect` default OFF, soldier level upgrades OFF).
+The toggle file is read on every scheduler pass (no restart). The tray menu mirrors the toggles; the "OFF" master switch of §5
+overrides everything.
+
+### 6.5 Underworld: collect gold and souls (P2) – capture received 2026-11-27 (user's main, server s31)
+No Underworld code in StFuGAME. Captures from the user's browser (`GET cmd.php?req=UnderworldGather&params=<base64>&sid=...`):
+| Request params | decoded | Collects | Evidence |
+|---|---|---|---|
+| `MQ==` | `1` | **gold** | `resources[2]` rose 2,665,602,925 -> 2,669,882,281 (+4,279,356 = 42,793 gold; = 1.5 x the 2,852,904 stock that became 0 in the save tail); the "gold collected" achievement counter rose by 42,793 |
+| `Mg==` | `2` | **souls** | the user's label; this response still shows the 2,852,904 pair, so nothing gold-like changed |
+- Mushrooms (`resources[1]` = 66) stayed 66 in both responses = free ✅. The response is the full state (`owntower.towerSave`, `resources`, `achievement`, ...).
+- **sf-api 0.4.4 has `Command::UnderworldCollect { resource }` but it sends `UnderworldGather:{resource as usize + 1}` with
+  `UnderworldResourceType { Souls = 0, Silver = 1, ThirstForAdventure = 2 }`, i.e. Souls -> 1, Silver -> 2: this contradicts the
+  capture (1 = gold, 2 = souls).** Do NOT trust the enum mapping: send `Command::Custom` `UnderworldGather:1` (gold) and
+  `UnderworldGather:2` (souls), whitelist exactly these strings, and verify with a before/after of the character's resources
+  (gold must rise for `:1`, souls for `:2`). sf-api also has `ThirstForAdventure` (the "Adventuromatic", production per DAY),
+  probably `UnderworldGather:3` ⏳ unverified; collecting it gives free Thirst for Adventure and competes with the user's
+  hand-played expeditions → toggle `underworld_alu_collect`, default OFF, ask first.
+- State: `gs.underworld.production[resource]` = `{ last_collectable, limit, per_hour }` plus `last_collectable_update` (the stored
+  amount is out of date as in the Fortress: `collectable = min(limit, last + per_hour * hours_since_update)`),
+  `souls_current` / `souls_limit` (collecting stops when the soul stock is full).
+- Collect at >= 50 % of the limit or <= 45 min before full, like the Academy. Never build/upgrade/attack in the Underworld.
+- Do not paste `sid=` values (a live session token) into files or chat.
 
 ### 6.6 Arena Manager (idle game) (P2) ✅ implemented + verified in StFuGAME (`src/idle.rs`, docs/idle.md)
 Unlocked at character level 105. `gs.idle_game`, commands `IdleUpgrade { typ, amount }` (One/Ten/TwentyFive/Hundred, NEVER
@@ -252,9 +293,10 @@ Unlocked at character level 105. `gs.idle_game`, commands `IdleUpgrade { typ, am
 - Portals as in §6.3.
 - ❓ Does the user want the bot to use the hourly slot on Tower/Twister at all times, or prefer normal dungeons until the
   win estimate says yes? (default: estimate-gated.)
-- **Loot problem:** every win drops items into the backpack and the bot is not allowed to sell non-gems → backpack fills →
-  Dungeons stop ("not with a full inventory"). ❓ Decide: (a) the user empties the backpack in his daily session and the bot just
-  alerts when ≤ 2 slots are free (default), (b) allow selling plain non-epic items (a gold GAIN) with strict rules.
+- **Loot problem (decided 2026-11-27):** every win drops items into the backpack and the bot never sells non-gems → the backpack
+  fills → Dungeons stop ("not with a full inventory"). Decision: the user empties the backpack in his daily session; the bot
+  only raises an alert when <= 2 slots are free (see §6.9 for the taskbar alert) and pauses the mechanics that need a free slot
+  until space appears.
 
 ### 6.8 Fortress soldiers, attacks, counter-attacks (P2) ✅ (docs/fortress.md "Soldiers and attacks", `fortress::military`)
 User asked for attacks "and mainly counter-attacks" and soldier recruiting ("verbování" – read as recruiting/training soldiers;
@@ -274,7 +316,13 @@ User asked for attacks "and mainly counter-attacks" and soldier recruiting ("ver
 - ✅ Daily login bonus (`CollectCalendar`) and the one free Wheel of Fortune spin a day (`daily.rs`, never for mushrooms or lucky coins).
 - ✅ Free beer (first beer of the day is free with the "Thirsty Wanderer" Belt enchant 71): it is Tavern territory → leave to the
   user unless he wants it (❓).
-- **Alerts** (`alerts.rs`: log line + Windows toast + a "needs you" list in the status file): backpack almost full, a gem the bot
+- **Alert channel (user 2026-11-27): the app must flash/glow orange in the Windows taskbar** like other apps asking for
+  attention. Implementation: a small always-present (minimizable, never hidden) status window so the app owns a taskbar button;
+  `FlashWindowEx` with `FLASHW_TRAY | FLASHW_TIMERNOFG` (flashes until the user brings the window to the front), optionally a
+  taskbar overlay badge (`ITaskbarList3::SetOverlayIcon`) with the number of open alerts, plus a line in the window's alert list. The
+  window lists each alert with a "dismiss" button; the same alert is not re-raised until it clears and returns. Fallback: a
+  toast. This replaces "tray-only" in §3: tray icon AND a taskbar window.
+- **Alerts** (`alerts.rs`: log line + the flash above + a "needs you" list in the status file): backpack almost full, a gem the bot
   could not place, Academy/Underworld stocks overflowing because the bot was OFF, guild battle sign-up refused,
   session ejection, the event calendar (weekly events start Friday 00:01 – Sunday 23:59; see docs/events.md), Tower win estimate
   suddenly positive, scrapbook hunt found a legendary-wearing target. ✅ StFuGAME has `docs/alerts.md` (a bell with the user's answers).
@@ -419,20 +467,23 @@ items (a free scrapbook bonus), fight off cooldown only. Never otherwise.
 
 ## 11. Answers so far (2026-11-27) and OPEN questions
 
-**Answered by the user:** scope widened as in §1; Academy ≥ 50 % fine; scrapbook: weight classes/armor types/weapons by what
+**Answered by the user:** scope widened as in §1; Academy >= 50 % fine; scrapbook: weight classes/armor types/weapons by what
 is missing, search a wider spectrum without a fixed power/honor bound; sign up for attacks/defenses/raids (yes); plays in a
 browser via a Steam-linked login, ~00:00–02:00 (not fixed); lost Hall of Fame fights are fine but focus on WINNING the
 item-bringing ones; no Arena fights (unless the 10 daily XP wins are still open); manually switching the bot off/on once a
-day is acceptable; no mushrooms, no gold spending, selling gems allowed.
+day is acceptable; no mushrooms; gold only for gem searches; selling gems allowed; **"věhlas" = Hall of Fame honor**;
+**"verbování" = recruiting/training soldiers in the Fortress**; backpack full = alert only (orange taskbar flash), the user
+empties it; Underworld collect captured (§6.5); every mechanic gated by unlock requirements AND a per-mechanic toggle in the
+app (§6.0); the bot will be a completely SEPARATE new app/repo in a separate Claude session (no shared code except by copying).
 
-**Open ❓ (ask first, record in precedents):**
-1. Gem search start costs ~150 g: allow with a gold cap, or never? Socketing by the bot or sell/alert only?
-2. Backpack policy for dungeon/Tower/fortress loot: alert only, or allow selling plain non-epic items?
-3. Main character: class, level, rank, scrapbook %, Fortress/Gem Mine/Underworld/Arena Manager/Tower unlocked? Honor range?
-4. "Věhlas" = Hall of Fame honor? Minimal win probability for a hunt (default 0.85) and minimum gain (default 3)?
-5. "Verbování vyjáků": soldiers recruiting/training (assumed)? Allow soldier level upgrades? Collect wood/stone too?
-6. Quiet window default 00:00–02:30, auto-resume after 3 h? Real window title / does a tab keep an open connection?
-7. Underworld: please capture (browser DevTools → Network) the "collect gold" and "collect souls" requests + responses.
-8. Guild battle times and how far ahead the leader schedules them.
-9. Twister/Tower: estimate-gated (default) or always?
-10. Alerts: toast + log enough? Daily report wanted?
+**Still open ❓ (ask first, record in precedents):**
+1. Socketing gems: bot socket-swaps clearly better gems (default) or only sells/alerts?
+2. Main character facts: class, level, rank, scrapbook %, which of Fortress/Gem Mine/Underworld/Arena Manager/Tower are unlocked?
+3. Hunt thresholds: minimum win probability (default 0.85, lower for very high gain) and minimum gain (default 3)?
+4. Soldier level upgrades (default off); collect wood/stone too (default on)?
+5. Quiet window default 00:00–02:30 and auto-resume after 3 h OK? The browser tab's real window title / whether an idle tab holds a
+   connection (Phase-0 experiments, §5.1). Whether the bot's session dies by itself (also Phase 0).
+6. Guild battle times and how far ahead the leader schedules them.
+7. Twister/Tower: estimate-gated (default) or always?
+8. Underworld Adventuromatic (free Thirst for Adventure): collect or not (default OFF)?
+9. Daily "what the bot did" report wanted?
