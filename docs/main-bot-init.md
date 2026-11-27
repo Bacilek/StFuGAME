@@ -529,4 +529,9 @@ Dungeons/Twister/Tower picked by simulator or enemy level with a per-fight-kind 
 - **Daily report:** yes (`logs/daily.md`).
 - **Session / presence (explained to the user):** not a decision, an experiment for the first days of the new project (§5.1).
 
-**Still open ❓:** whether Elowen already has the Underworld unlocked (the app will find out itself); the Phase-0 experiments (§5.1).
+**Elowen has NO Underworld yet (user 2026-11-27)**, so `underworld` is unavailable until it unlocks (§6.0 gating handles it: the
+toggle is greyed out with the reason, and the mechanic starts by itself once `gs.underworld` appears with a production limit > 0).
+Build order consequence: do the Underworld module LAST and only against the capture in §6.5 (it cannot be tested live on Elowen
+until the unlock; test on Bacilek31/s31 or another character that has it, in dry-run first).
+
+**Still open ❓:** only the Phase-0 experiments (§5.1).
