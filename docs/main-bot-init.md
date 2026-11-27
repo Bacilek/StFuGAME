@@ -510,9 +510,11 @@ Dungeons/Twister/Tower picked by simulator or enemy level with a per-fight-kind 
 **Answered 2026-11-27 (third round):**
 - **The character:** a **Blood Weaver (new class)**, level 61, rank 2537, scrapbook 38.59 %, Fortress and Gem Mine level 2 unlocked
   (Gem Mine level 2 by an early accidental upgrade). At level 61 several mechanics are NOT available yet (portals >= 99, Arena Manager
-  >= 105, Tower >= 125) – the §6.0 gating handles it. The Underworld capture came from a character with much higher
-  numbers (Tower companions ~level 200, 66 mushrooms), so it was probably an older/other main: ❓ check which character the new app
-  will really run on, and whether it has the Underworld.
+  >= 105, Tower >= 125) – the §6.0 gating handles it. **The app runs on the new main "Elowen" on server s32** (`SF_SERVER=s32`,
+  `SF_CHARACTER=Elowen`); the Underworld capture (§6.5) is from the user's PREVIOUS main Bacilek31 on s31 (level ~200 with Tower
+  companions), so the request format is proven, but the server host in the URL differs (s32.sfgame.eu) and Elowen (level 61) may not
+  have the Underworld unlocked yet – the §6.0 gating (`gs.underworld` present, production limit > 0) decides, nothing is hardcoded.
+  Bacilek31 was also the character of StFuGAME's "attack-me" mode and the Fortress attack captures (old docs mention him).
   **Blood Weaver caveats ⏳:** check that the chosen sf-api version knows this class (class enum, `EquipmentIdent.class`, scrapbook
   bitmask positions, attribute formula for the win estimate, the fight simulator); `arena::power` weights in StFuGAME exist only for
   the old classes – without a simulator for the class, the win estimate must fall back to power ratios. First task in the new
@@ -527,4 +529,4 @@ Dungeons/Twister/Tower picked by simulator or enemy level with a per-fight-kind 
 - **Daily report:** yes (`logs/daily.md`).
 - **Session / presence (explained to the user):** not a decision, an experiment for the first days of the new project (§5.1).
 
-**Still open ❓:** which character the app runs on and its unlocks (see the Underworld note above); the Phase-0 experiments (§5.1).
+**Still open ❓:** whether Elowen already has the Underworld unlocked (the app will find out itself); the Phase-0 experiments (§5.1).
