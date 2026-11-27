@@ -149,8 +149,10 @@ is done** (tray ON/OFF; a global hotkey is a nice-to-have).
 States: `OFF` (never logs in) → `ON` (works) → `EJECTED` (got `sessionid invalid` that looks like a user login) → stays
 off **until the user presses ON again, or** an auto-resume after a long timeout (default 3 h, only if presence checks are
 clear).
-Quiet window (config, default 00:00–02:30): the bot does not log in at all, even when ON, unless the user explicitly
-overrides ("I'm done" button). The user's play time is "not fixed", so the window is only a default; the hard protections are below.
+Quiet window (config, default 00:00–02:30, confirmed by the user 2026-11-27): the bot does not log in at all, even when ON,
+unless the user explicitly overrides ("I'm done" button). **The quiet window can be changed on the fly (user):** buttons
+"+10 min", "+30 min" (extend from now, also outside the default window) and "Skip" (end the quiet period now), stored as
+`quiet_until` in `data/state.json`. The user's play time is "not fixed", so the window is only a default; the hard protections are below.
 
 Safety net layers (ANY "user may be here" blocks a login or aborts a visit):
 1. **Network detection ⏳ (best idea for a browser player):** resolve the game server host(s); list the TCP connections of
@@ -197,8 +199,10 @@ is separate from wood/stone. Also collect wood/stone at ≥ 50 % (free, ✅ in S
   (`battles_joined`: sf-api reads value % 100, raw `010`/`100`/`000`, a raid sign-up may be invisible → remember our
   sign-ups on disk). Not joined + future battle → `GuildJoinAttack` / `GuildJoinDefense` (free). Once per battle (kind+time).
   `not 24 hours member` right after joining a guild → retry after 4 h. ⏳ unverified in StFuGAME: whether `Update`
-  refreshes planned battles. ❓ Battle times / how far ahead the leader schedules them → poll cadence (a poll every ~30 min
-  while ON is cheap; one more right before the known battle time).
+  refreshes planned battles. Battle times are never known in advance (user): sign-up is possible for 12 h and the battle
+  follows. So check at fixed times **06:00, 12:00, 18:00** (user's proposal; every gap <= 12 h, so no sign-up window is
+  missed; plus once right after the bot is switched ON and once at midnight+quiet-window end), and sign up for everything found.
+  Each check is one `Update` (⏳ verify it refreshes `gs.guild.attacking/defending`; if not, a guild view command is needed).
 - **Once-a-day free battles (✅ docs/battles.md, user-approved there):** Demon Portal (`PlayerPortalBattle:`, level ≥ 99,
   does NOT use the Dungeons cooldown), Guild Portal (`GroupPortalBattle:`), Guild pet vs hydra (`GroupPetBattle:0`, NEVER
   `use_mushroom: true`; refused if the guild has no pet = expected). Retry rule: a kind counts as done only when the state no
@@ -213,10 +217,11 @@ is separate from wood/stone. Also collect wood/stone at ≥ 50 % (free, ✅ in S
   exception). Rule: start when the mine is idle and gold afterwards >= `gold_keep` (config). The gold watchdog allows a gold
   decrease only right after `FortressGemStoneSearch`, and only by about its price (refuse when the server price is far
   above ~150 g; the Gem Mine's price can grow with its level).
-- ❓ **Socketing**: StFuGAME socketed the gem where `socket_gain` (Arena formula + main/CON balance, weapon gem ×2) is highest
-  and above `MIN_SWAP_GAIN`; a replaced gem is lost. The user handles equipment by hand → default proposal: the bot only
-  socket-swaps when the gain is clearly positive (main attribute/CON/black over a worse/empty socket), sells the rest, and
-  alerts for anything it cannot place (rare tier). Keep ≤ 2 loose gems (`MAX_LOOSE`).
+- **Socketing (user 2026-11-27):** when a gem raises the stats, socket it into the slot where the stats rise the MOST (StFuGAME:
+  `socket_gain` = Arena formula + main/CON balance, weapon gem x2, `MIN_SWAP_GAIN`; a replaced gem is lost) – **but only
+  when the backpack is full** (i.e. when the gem would otherwise block a slot/the mine). With free slots the gem simply stays in
+  the backpack for the user's own decision. A gem with no stat gain is sold (gem selling is allowed); anything it cannot place
+  and cannot sell raises an alert. Keep <= 2 loose gems (`MAX_LOOSE`).
 - Selling: command `SellShop { inventory/position }` (whitelisted in StFuGAME's `safe.rs`), accepted ONLY when the item at that
   position is a gem. Epic items etc. are never touched.
 - The Gem Mine is limited to level 1 until character level 125 (a rule of StFuGAME's fortress logic; the user's main
@@ -291,12 +296,21 @@ Unlocked at character level 105. `gs.idle_game`, commands `IdleUpgrade { typ, am
   gear the companions (the user does by hand; StFuGAME's companion/wash logic is NOT part of this project). Win reward:
   +1 % City Guard reward and an epic (needs a free slot).
 - Portals as in §6.3.
-- ❓ Does the user want the bot to use the hourly slot on Tower/Twister at all times, or prefer normal dungeons until the
-  win estimate says yes? (default: estimate-gated.)
-- **Loot problem (decided 2026-11-27):** every win drops items into the backpack and the bot never sells non-gems → the backpack
-  fills → Dungeons stop ("not with a full inventory"). Decision: the user empties the backpack in his daily session; the bot
-  only raises an alert when <= 2 slots are free (see §6.9 for the taskbar alert) and pauses the mechanics that need a free slot
-  until space appears.
+- **Opponent choice and the failure ledger (user 2026-11-27):** for every fight kind (each dungeon, Twister, Tower, ...)
+  choose the target by the fight simulator (sf-api `simulate`), or by enemy level when the simulator cannot judge; **when a fight
+  is lost, write it down and switch target.** `data/fights.json` keeps one row per fight kind/dungeon: `{ current_enemy,
+  losses, last_loss_our_level, last_loss_at }`. A row with many losses (config, e.g. >= 3) is SKIPPED for longer: retry only when
+  our level (or the simulator's win chance) improved since `last_loss_our_level`, or after N days. A lost fight burns the hourly
+  slot, so the next free slot goes to another row. A small table in the app shows the ledger (kind | enemy | losses | our level
+  at the last loss | status skipped/active).
+- **Loot problem (user 2026-11-27, replaces the earlier draft):** wins drop items, the bot never sells non-gems → the backpack
+  fills. The user empties it in his daily session. The bot must NOT stop wholesale. Cleanest solution: a transient,
+  per-mechanic **BLOCKED state** (separate from the user's toggle; the toggle is never flipped by the bot): each mechanic
+  declares `needs_free_slots: n`; when fewer slots are free, the scheduler marks exactly those mechanics `Blocked(reason: backpack
+  full)` – dungeons, Twister, Tower, gem collect/search – while all others (Academy XP, Underworld, guild sign-up, scrapbook hunts,
+  Arena Manager, soldiers, ...) keep running. The app shows them as "waiting: backpack full" (not as OFF) and they resume
+  by themselves the moment slots free up. One taskbar-flash alert per block episode, cleared automatically when it ends (§6.9).
+  The user's own switches stay exactly as he set them. The gem socketing rule above is the only way the bot frees a slot itself.
 
 ### 6.8 Fortress soldiers, attacks, counter-attacks (P2) ✅ (docs/fortress.md "Soldiers and attacks", `fortress::military`)
 User asked for attacks "and mainly counter-attacks" and soldier recruiting ("verbování" – read as recruiting/training soldiers;
@@ -392,9 +406,10 @@ player's class tells which pool his gear comes from, and the Hall of Fame LIST a
 - Skip players who were harvested with unchanged gear (store a per-player gear hash at harvest time).
 
 **C. Hunt (one fight per free cooldown, presence OK)**
-1. Candidates sorted by `gain × P(win)` (expected new items), require `gain ≥ MIN_GAIN` (start 3) and `P(win) ≥ 0.85`
-   (config; ❓ the user said lost HoF fights do not bother him but we should focus on WINNING the ones that bring items; so
-   the threshold favours wins but may drop to ~0.7 for very high gain, e.g. gain ≥ 8).
+1. **No minimum gain (user 2026-11-27):** later in the game nobody with 3 new items will exist; fight the target with the
+   MOST new items found so far, as long as gain >= 1. Sort by expected new items `gain × P(win)`; the only fixed floor is a
+   win-probability floor `P(win) >= 0.7` (config) because a lost fight yields nothing (lost HoF fights are fine for the user, but
+   we focus on winning the item-bringing ones). Prefer a slightly lower gain with a safe win over a high gain with a coin flip.
 2. Refresh the target (`ViewPlayer`), recompute gain + win chance; below threshold → next.
 3. Win chance: start with StFuGAME's cheap power formula (`arena::power`: 100 % main attribute + 80 % CON + 27 % LCK + 2 %
    secondary; `SIDE_WEIGHT`) as a pre-filter, and the **real fight simulation** (sf-api `simulate`, used for the Arena in
@@ -405,8 +420,14 @@ player's class tells which pool his gear comes from, and the Hall of Fame LIST a
 6. Daily cap (config) on hunts so nothing runs wild; stops when the scrapbook is complete.
 
 ### 7.4 Metrics
-Scrapbook % per day, items per fight, share of hunts without a candidate, `ViewPlayer` per gained item, win rate vs predicted.
-Target to beat: the old bot's 2.5 items/win and 1.3 % hit rate.
+Target to beat: the old bot's 2.5 items/win and 1.3 % hit rate. Also log win rate vs predicted and `ViewPlayer` per gained item.
+**The statistic the user wants (one chart in the app, NOT the StFuGAME "scrapbook % over time" line, which hides that finding
+new items keeps getting harder – a few days ago +8 items per attack was easy, now +3):** show the *difficulty of finding*
+against how full the scrapbook is. Recommended single chart: X = scrapbook fill % (or days), Y = items gained per won hunt,
+as a dot per fight (colour: win/loss) with a rolling median line and the "best candidate gain seen that day" line; optionally
+a second small panel: candidates inspected (`ViewPlayer` count) per gained item and the share of crawls whose best gain was 1.
+Also store per day: best candidate gain, median gain, number of candidates scanned, pool size not yet harvested. Source:
+`hunts.log` (one machine-readable JSONL row per fight and per crawl).
 
 ### 7.5 Ideas worth a try (⏳ unproven)
 - Players near our own rank ± a few pages wear similar tier gear in other classes; guild members of well-geared guilds via
@@ -476,14 +497,17 @@ day is acceptable; no mushrooms; gold only for gem searches; selling gems allowe
 empties it; Underworld collect captured (§6.5); every mechanic gated by unlock requirements AND a per-mechanic toggle in the
 app (§6.0); the bot will be a completely SEPARATE new app/repo in a separate Claude session (no shared code except by copying).
 
+**Answered 2026-11-27 (second round):** gems are socketed where stats rise most, only when the backpack is full; a full backpack
+blocks only the mechanics that need a slot (transient BLOCKED state, never touching the user's toggles); the hunt has no minimum
+gain (best available target, win-probability floor only) plus a "difficulty of finding" chart; wood/stone collection ON (he usually
+sits above the cap thanks to attacks), soldier level upgrades he does himself (OFF); quiet window OK and adjustable with
++10 min / +30 min / Skip; guild checks at 06:00, 12:00, 18:00 (battles are never announced ahead: 12 h sign-up, then the battle);
+Dungeons/Twister/Tower picked by simulator or enemy level with a per-fight-kind loss ledger and temporary skipping.
+
 **Still open ❓ (ask first, record in precedents):**
-1. Socketing gems: bot socket-swaps clearly better gems (default) or only sells/alerts?
-2. Main character facts: class, level, rank, scrapbook %, which of Fortress/Gem Mine/Underworld/Arena Manager/Tower are unlocked?
-3. Hunt thresholds: minimum win probability (default 0.85, lower for very high gain) and minimum gain (default 3)?
-4. Soldier level upgrades (default off); collect wood/stone too (default on)?
-5. Quiet window default 00:00–02:30 and auto-resume after 3 h OK? The browser tab's real window title / whether an idle tab holds a
-   connection (Phase-0 experiments, §5.1). Whether the bot's session dies by itself (also Phase 0).
-6. Guild battle times and how far ahead the leader schedules them.
-7. Twister/Tower: estimate-gated (default) or always?
-8. Underworld Adventuromatic (free Thirst for Adventure): collect or not (default OFF)?
-9. Daily "what the bot did" report wanted?
+1. Main character facts: class, level, rank, scrapbook %, which of Fortress/Gem Mine/Underworld/Arena Manager/Tower are unlocked?
+2. The browser tab's real window title / whether an idle tab holds a connection; whether the bot's session dies by itself (Phase-0
+   experiments, §5.1); auto-resume after 3 h OK?
+3. Underworld Adventuromatic (free Thirst for Adventure): collect or not (default OFF)?
+4. Daily "what the bot did" report wanted?
+5. Ledger thresholds: skip a fight kind after how many losses (default 3) and for how long (until our level rises, or max N days)?
