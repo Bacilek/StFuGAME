@@ -299,10 +299,13 @@ Unlocked at character level 105. `gs.idle_game`, commands `IdleUpgrade { typ, am
 - **Opponent choice and the failure ledger (user 2026-11-27):** for every fight kind (each dungeon, Twister, Tower, ...)
   choose the target by the fight simulator (sf-api `simulate`), or by enemy level when the simulator cannot judge; **when a fight
   is lost, write it down and switch target.** `data/fights.json` keeps one row per fight kind/dungeon: `{ current_enemy,
-  losses, last_loss_our_level, last_loss_at }`. A row with many losses (config, e.g. >= 3) is SKIPPED for longer: retry only when
-  our level (or the simulator's win chance) improved since `last_loss_our_level`, or after N days. A lost fight burns the hourly
-  slot, so the next free slot goes to another row. A small table in the app shows the ledger (kind | enemy | losses | our level
-  at the last loss | status skipped/active).
+  losses, last_loss_our_level, last_loss_at, enemy_hp_left_pct }`. **Ranking rule (user 2026-11-27, replaces level/day
+  thresholds): ignore our level and calendar days; what matters is how much HP the enemy had LEFT after our last fight against
+  him (`enemy_hp_left_pct`, from the fight result / `gs.last_fight`).** The next free slot goes to the row whose enemy
+  was closest to death (lowest remaining HP %); never-tried rows are ranked by the simulator's predicted remaining HP % /
+  win chance (or enemy level when the simulator cannot judge). A win simply makes that row top again. Store the percentage after
+  EVERY fight, wins included (a win = 0 %). A lost fight burns the hourly slot, so after a loss the next slot goes to the
+  now-best row. A small table in the app shows the ledger (kind | enemy | fights | losses | enemy HP left at last fight | rank).
 - **Loot problem (user 2026-11-27, replaces the earlier draft):** wins drop items, the bot never sells non-gems → the backpack
   fills. The user empties it in his daily session. The bot must NOT stop wholesale. Cleanest solution: a transient,
   per-mechanic **BLOCKED state** (separate from the user's toggle; the toggle is never flipped by the bot): each mechanic
@@ -504,10 +507,24 @@ sits above the cap thanks to attacks), soldier level upgrades he does himself (O
 +10 min / +30 min / Skip; guild checks at 06:00, 12:00, 18:00 (battles are never announced ahead: 12 h sign-up, then the battle);
 Dungeons/Twister/Tower picked by simulator or enemy level with a per-fight-kind loss ledger and temporary skipping.
 
-**Still open ❓ (ask first, record in precedents):**
-1. Main character facts: class, level, rank, scrapbook %, which of Fortress/Gem Mine/Underworld/Arena Manager/Tower are unlocked?
-2. The browser tab's real window title / whether an idle tab holds a connection; whether the bot's session dies by itself (Phase-0
-   experiments, §5.1); auto-resume after 3 h OK?
-3. Underworld Adventuromatic (free Thirst for Adventure): collect or not (default OFF)?
-4. Daily "what the bot did" report wanted?
-5. Ledger thresholds: skip a fight kind after how many losses (default 3) and for how long (until our level rises, or max N days)?
+**Answered 2026-11-27 (third round):**
+- **The character:** a **Blood Weaver (new class)**, level 61, rank 2537, scrapbook 38.59 %, Fortress and Gem Mine level 2 unlocked
+  (Gem Mine level 2 by an early accidental upgrade). At level 61 several mechanics are NOT available yet (portals >= 99, Arena Manager
+  >= 105, Tower >= 125) – the §6.0 gating handles it. The Underworld capture came from a character with much higher
+  numbers (Tower companions ~level 200, 66 mushrooms), so it was probably an older/other main: ❓ check which character the new app
+  will really run on, and whether it has the Underworld.
+  **Blood Weaver caveats ⏳:** check that the chosen sf-api version knows this class (class enum, `EquipmentIdent.class`, scrapbook
+  bitmask positions, attribute formula for the win estimate, the fight simulator); `arena::power` weights in StFuGAME exist only for
+  the old classes – without a simulator for the class, the win estimate must fall back to power ratios. First task in the new
+  project: a read-only probe that logs the character, class, equipment idents and scrapbook decoding.
+  At level 61 and rank 2537 the Hall of Fame is far smaller in the "much weaker" direction than for a level-200 main: with
+  a fixed rule the pool of surely-beatable players is small; so rely on the simulator, not on honor/level bounds (already the design).
+- **Adventuromatic (Underworld, free Thirst for Adventure):** NOT collected by default; but a toggle `underworld_alu_collect`
+  that collects it **only while an XP event (Exceptional XP) is active** (user: "option to toggle collect during an XP event").
+  Weekly events run Friday 00:01 – Sunday 23:59 (docs/events.md in StFuGAME; detect the event from the game state/calendar, ⏳ find
+  the field – StFuGAME read it in `src/events.rs`). Toggle states: Off / Only during XP event / Always. Needs the unverified
+  `UnderworldGather:3` (sf-api: resource index 2) – verify before relying on it.
+- **Daily report:** yes (`logs/daily.md`).
+- **Session / presence (explained to the user):** not a decision, an experiment for the first days of the new project (§5.1).
+
+**Still open ❓:** which character the app runs on and its unlocks (see the Underworld note above); the Phase-0 experiments (§5.1).
