@@ -1,5 +1,7 @@
 # Project status (handover document)
 
+- **2026-11-29 (user): the friends' character experiment has ENDED.** No further development is planned; nothing is pending verification that the user still cares about. Everything below is history. `docs/main-bot-init.md` was deleted from the working tree (the main-bot project lives elsewhere now).
+
 - 2026-11-27: wrote `docs/main-bot-init.md` (v2, user answers included): handover for a NEW project automating the user's main (Academy XP, scrapbook crawl/cache/hunt, guild fights, gems, Underworld, Arena Manager, dungeons/Tower, fortress attacks, yielding when the user logs in). Nothing implemented; no change to this bot.
 
 - 2026-11-14: Twister capture from the user analysed (`docs/twister.md`): a win with > 90 % HP left (91.4 % in the sample) leaves `characterstatus[21]` (dungeon timer) in the past, so the next floor is free; command `PlayerDungeonBattle:15/0`. User confirmed (shares the hourly cooldown, visit now and then, free chain) -> IMPLEMENTED the same day (`dungeons::twister_chain`, `safe::forget_dungeon_fight`), not in a release, unverified live; see `docs/twister.md` "Implementation". Verify the `[dungeons] Twister ...` log lines and that no mushroom is spent.
