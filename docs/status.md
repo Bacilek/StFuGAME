@@ -1,5 +1,6 @@
 # Project status (handover document)
 
+- 2026-11-29: final report for the friends built (local only): `roster/final/report.html` (animated race + line chart + jump reasons from daily snapshots + awards + bug hall of fame), data in `roster/final/data.json`. Generator scripts were throwaway (not in the repo).
 - **2026-11-29 (user): the friends' character experiment has ENDED.** No further development is planned; nothing is pending verification that the user still cares about. Everything below is history. `docs/main-bot-init.md` was deleted from the working tree (the main-bot project lives elsewhere now).
 
 - 2026-11-27: wrote `docs/main-bot-init.md` (v2, user answers included): handover for a NEW project automating the user's main (Academy XP, scrapbook crawl/cache/hunt, guild fights, gems, Underworld, Arena Manager, dungeons/Tower, fortress attacks, yielding when the user logs in). Nothing implemented; no change to this bot.
