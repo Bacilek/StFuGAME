@@ -1,4 +1,4 @@
-# StFuGAME
+# StFuGAME - FINAL
 
 A bot for [Shakes & Fidget](https://sfgame.net) that plays the daily routine of one character, written in Rust on top of the
 [`sf-api`](https://crates.io/crates/sf-api) crate. It runs in the background on Windows and is controlled with an icon next to the clock.
